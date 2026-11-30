@@ -58,8 +58,17 @@ def variants(made):
     d["manifest"]["preview"]["q3_mdeg"].pop()                            # one series shorter, signed by the lab
     out["preview-ragged"] = (resign(d, signer), "rehearsal")
     d = json.loads(doc)
-    d["order_text"] = d["order_text"].replace("{", "{​", 1)          # a hidden character
+    d["order_text"] = d["order_text"].replace("{", "{\u200b", 1)     # a hidden character (zero-width space)
     out["hidden-character"] = (json.dumps(d).encode(), "rehearsal")
+    d = json.loads(doc)
+    d["full_telemetry"]["key"] = "A" * 10_001                            # a pattern meets a string over 10,000
+    out["pattern-subject-too-long"] = (json.dumps(d).encode(), "rehearsal")
+    deep = json.dumps(dict(json.loads(doc), format="@@")).replace('"@@"', "[" * 1001 + "0" + "]" * 1001)
+    try:
+        json.loads(deep)                                                 # Python 3.9 cannot even parse it
+        out["value-nested-too-deep"] = (deep.encode(), "rehearsal")
+    except RecursionError:
+        pass
     assert good["format"] == "roaas-episode/1"
     return out
 
@@ -95,6 +104,20 @@ def test_intake_and_unknown_checks_fail_closed(made):
     assert failing(weird, doc) == {"y"}
     optional = [dict(odd[0], required=False)]
     assert failing(optional, doc) == set()
+
+
+def test_long_strings_and_deep_values_cannot_pass():
+    long = "a" * (cc.MAX_SUBJECT_CHARS + 1)
+    for schema in ({"pattern": "^a+$"}, {"anyOf": [{"pattern": "^b"}, {"type": "string"}]}, {"not": {"pattern": "x"}}):
+        r = cc.evaluate([{"id": "s", "type": "json_schema", "required": True, "schema": {"properties": {"v": schema}}}],
+                        json.dumps({"v": long}).encode())
+        assert [x.detail for x in r if x.id == "s"] == ["a pattern met a string over 10000 code points"], schema
+    deep = [0]
+    for _ in range(cc.MAX_NESTING):
+        deep = [deep]
+    with pytest.raises(cc.Undecidable):
+        cc.compile_schema({"const": 1})(deep)
+    assert cc.compile_schema({"const": 1})([[1]]) == "not equal to const"
 
 
 def test_accepts_simulator_reads_the_terms(made):

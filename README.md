@@ -14,6 +14,7 @@ plug in later as adapters, without changing the core.
 
 | Path | What it is |
 | --- | --- |
+| `CLAUDE.md` | Context for coding agents and new sessions: status, next steps, commands, rules |
 | `kits/dobot_kit/` | The existing lab kit, v0.4.5, unchanged (the robot's private `robot_info_cr3a.json` is replaced by `robot_info_cr3a.example.json`) |
 | `kits/dobot_kit_client/` | The buyer edition of the same kit, v0.4.5 |
 | `provider/` | Python package `roaas`: core, CR3A adapter, Crow terms, lab agent (see its README) |

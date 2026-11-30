@@ -209,4 +209,24 @@ Worker **and on Crow's API**, so every request of the `roaas` package now names 
 the real URL and the Crow Test USDC address; the prices are still placeholders, so quotes fail until they are
 set.
 
+## 2026-11-30
+
+**D24. Checked against Crow's repository of 2026-11-30 (commit `29814a5d`, 203 commits after `423ffcd`).**
+Rafa announced a deploy and a clean-up "to make the outcome more reliable". What changes for us:
+
+- **Nothing in the seller adapter's contract with our Worker:** quote, start, result, `X-ROaaS-Key` and
+  `Idempotency-Key` are unchanged. The new optional settings (`rubricTiming`, `shareDelivery`) concern deals
+  judged by a panel; ours are checks-only.
+- **Three rules in the checks**, now ported to `roaas.settlement.crow_checks`: a `pattern` that meets a string over
+  10,000 code points fails its check, even under `not`, `anyOf` or `oneOf` (D103); a value nested deeper than
+  1,000 levels fails `const`, `enum` and `uniqueItems`; judgment reads at most 1 MiB of plaintext, also counted
+  once normalized (D108). Our patterns apply only to short strings, so our deliveries are not affected.
+- **Verified:** on eight deliveries (the six of D22, plus an over-long string and an over-deep value) our
+  verdicts equal those of Crow's `check-delivery.ts` at `29814a5d`, check by check. 77 tests pass on Python 3.14
+  (with the local Worker and Crow's code), 68 on 3.9.
+- **Q2 answered:** the three Sepolia adjudicators list all the check kinds our templates use.
+- **Crow's clone now lives in `~/dev/crow`** (built with `corepack pnpm install --frozen-lockfile && corepack
+  pnpm build`), and the provider's test environment in `provider/.venv` (Python 3.14), so a new session can run
+  the cross-checks without setting anything up.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

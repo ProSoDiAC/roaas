@@ -4,8 +4,9 @@ Crow's adjudicator runs the terms' checks on the delivery; a required check that
 order is used up. Running the same checks here first turns such a delivery into a failed job the operator can retry
 (`roaas ops retry`), with the reason, instead of a lost deal.
 
-This is a port of the check kinds our templates use, written from Crow's judgment code (commit 423ffcd,
-packages/judgment/src/checks): json_schema (Crow's own subset of JSON Schema), signature_valid, equal_lengths,
+This is a port of the check kinds our templates use, written from Crow's judgment code (commit 423ffcd, updated
+for 29814a5d of 2026-11-30: patterns over 10,000 code points, values nested over 1,000 levels, the judged-intake
+limit; packages/judgment/src/checks): json_schema (Crow's own subset of JSON Schema), signature_valid, equal_lengths,
 monotonic_column and hidden_characters_max. A kind or a schema keyword this module does not know FAILS here, so a
 delivery is never uploaded on a check we could not run. tests/test_crow_checks.py compares the verdicts with Crow's
 own check-delivery.ts when CROW_REPO is set.
@@ -19,12 +20,41 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional
 
 from ..core.model import CheckResult
 
 MAX_DELIVERY_BYTES = 1_000_000          # the job API's limit (cloud/src/lab.ts), under Crow's 1 MiB of ciphertext
+JUDGED_MAX = 1024 * 1024                # Crow D108: judgment reads at most 1 MiB, also as UTF-16 units once normalized
+MAX_SUBJECT_CHARS = 10_000              # Crow D103: no pattern reads a longer string; the check fails
+MAX_NESTING = 1_000                     # Crow T-612: deeper values fail const, enum and uniqueItems
 MAX_SAFE = 2 ** 53 - 1
+
+
+class Undecidable(Exception):
+    """The schema cannot be decided on this value (Crow throws, and no not/anyOf/oneOf turns it into a pass)."""
+
+
+def _depth(v) -> int:
+    """Nesting levels of a value: a scalar is 1, as in Crow (the value itself is level 1)."""
+    deepest, stack = 0, [(v, 1)]
+    while stack:
+        x, d = stack.pop()
+        deepest = max(deepest, d)
+        if deepest > MAX_NESTING:
+            return deepest
+        if isinstance(x, list):
+            stack.extend((y, d + 1) for y in x)
+        elif isinstance(x, dict):
+            stack.extend((y, d + 1) for y in x.values())
+    return deepest
+
+
+def _shallow(x):
+    if _depth(x) > MAX_NESTING:
+        raise Undecidable(f"a value is nested deeper than {MAX_NESTING} levels")
+    return x
 
 
 # ---------------------------------------------------------------------------------------------- JSON as JavaScript
@@ -129,9 +159,9 @@ def compile_schema(schema, depth: int = 0) -> Validator:
         elif k == "enum":
             if not isinstance(v, list):
                 raise SchemaError("enum must be an array")
-            checks.append(lambda x, v=v: None if any(_js_equal(x, e) for e in v) else "not in enum")
+            checks.append(lambda x, v=v: None if any(_js_equal(_shallow(x), e) for e in v) else "not in enum")
         elif k == "const":
-            checks.append(lambda x, v=v: None if _js_equal(x, v) else "not equal to const")
+            checks.append(lambda x, v=v: None if _js_equal(_shallow(x), v) else "not equal to const")
         elif k == "properties":
             if not _is_obj(v):
                 raise SchemaError("properties must be an object")
@@ -195,7 +225,7 @@ def compile_schema(schema, depth: int = 0) -> Validator:
             if not isinstance(v, bool):
                 raise SchemaError("uniqueItems must be boolean")
             if v:
-                checks.append(lambda x: "items not unique" if isinstance(x, list) and any(
+                checks.append(lambda x: "items not unique" if isinstance(x, list) and [_shallow(i) for i in x] and any(
                     _js_equal(x[i], x[j]) for i in range(len(x)) for j in range(i)) else None)
         elif k in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
             if not (_is_num(v) and math.isfinite(v)):
@@ -213,7 +243,13 @@ def compile_schema(schema, depth: int = 0) -> Validator:
                 rx = re.compile(v)
             except re.error as e:
                 raise SchemaError(f"pattern: {e}") from None
-            checks.append(lambda x, rx=rx: "does not match pattern" if isinstance(x, str) and not rx.search(x) else None)
+            def _pattern(x, rx=rx):
+                if not isinstance(x, str):
+                    return None
+                if len(x) > MAX_SUBJECT_CHARS:
+                    raise Undecidable(f"a pattern met a string over {MAX_SUBJECT_CHARS} code points")
+                return None if rx.search(x) else "does not match pattern"
+            checks.append(_pattern)
         elif k in ("anyOf", "allOf", "oneOf"):
             if not isinstance(v, list) or not v:
                 raise SchemaError(f"{k} must be a non-empty array")
@@ -424,8 +460,13 @@ def evaluate(checks: List[dict], delivery: bytes) -> List[CheckResult]:
     try:
         text = delivery.decode("utf-8")
         doc = json.loads(text)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return out + [CheckResult("intake-json", False, "not a UTF-8 JSON document")]
+    units = len(unicodedata.normalize("NFKC", text).encode("utf-16-le")) // 2
+    if "\\u" in text:
+        decoded = re.sub(r"\\(?:u([0-9a-fA-F]{4})|[\s\S])", lambda m: chr(int(m.group(1), 16)) if m.group(1) else m.group(0), text)
+        units = max(units, len(unicodedata.normalize("NFKC", decoded).encode("utf-16-le", "surrogatepass")) // 2)
+    out.append(CheckResult("intake-judged", units <= JUDGED_MAX, f"{units} UTF-16 units once normalized (limit {JUDGED_MAX})"))
     for c in checks:
         cid, kind = c.get("id", "?"), c.get("type")
         try:
@@ -444,6 +485,8 @@ def evaluate(checks: List[dict], delivery: bytes) -> List[CheckResult]:
                 r = CheckResult(cid, False, f"check kind {kind!r} is not run by the lab: delivery held back")
         except SchemaError as e:
             r = CheckResult(cid, False, f"schema refused: {e}")
+        except Undecidable as e:
+            r = CheckResult(cid, False, str(e))
         out.append(r)
     return out
 

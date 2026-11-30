@@ -25,9 +25,9 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   the adjudicators run this check?
 - **Why:** With it, the ECDSA signature is verified before payment, not only by the buyer afterwards. We
   will shape our delivery for it from the start.
-- **Status:** partly answered (from the repository)
-- **Answer:** Implemented in the repository at commit `423ffcd` (packages/judgment/src/checks/signature-valid.ts), documented in site/ref/checks.txt, together with `equal_lengths`, `monotonic_column` and `passes_through`. ROaaS uses it (decision D19); Crow's own check-delivery.ts verifies our signature. **Still to confirm:** that the three testnet adjudicators list these kinds in `checkKinds` (an adjudicator lacking a kind declines the offer).
-- **Date:** 2026-11-25
+- **Status:** answered
+- **Answer:** Implemented in the repository at commit `423ffcd` (packages/judgment/src/checks/signature-valid.ts), documented in site/ref/checks.txt, together with `equal_lengths`, `monotonic_column` and `passes_through`. ROaaS uses it (decision D19); Crow's own check-delivery.ts verifies our signature. **Confirmed on 2026-11-30 from the testnet itself:** the three Sepolia adjudicators (`demo-adjudicator-a/b/c`, `GET https://api.crow.direct/v1/adjudicators`) list in `checkKinds` every kind our templates use: `json_schema`, `signature_valid`, `equal_lengths`, `monotonic_column`, `hidden_characters_max` (and `passes_through`).
+- **Date:** 2026-11-25; testnet confirmed 2026-11-30
 
 ## Q3. Delivery size above 1 MiB
 
@@ -38,6 +38,10 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   - Is that pattern acceptable to Crow?
 - **Why:** Telemetry is about 16.5 KB/s (gzip + base64), so 1 MiB holds only about 60 s at full rate
   (decision D14).
+- **Sharpened (2026-11-30, Crow D108):** besides `maxCiphertextBytes`, discovery now states
+  `maxJudgedPlaintextBytes`: judgment reads at most 1,048,576 bytes of plaintext (also counted as UTF-16 units
+  once normalized); the content store keeps up to 10 MiB. Raising the judged limit is "a bound, raised when a
+  measured need appears". Our deliveries stay under 1,000,000 bytes, and the lab checks it before upload.
 - **Status:** open
 - **Answer:**
 - **Date:**
