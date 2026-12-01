@@ -27,28 +27,33 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 | --- | --- |
 | 1 Crow report, 2 architecture | ✅ `docs/CROW_SELLER_REPORT.md`, `docs/ARCHITECTURE.md` |
 | 3 core + CR3A adapter, 4 offers and checks, 6 operator CLI | ✅ |
-| 5 Crow testnet integration | 🟡 Full deal Released on Crow's **local simulator**; Worker **deployed** (D23). Missing: prices, Crow hosting our adapter, a testnet deal |
+| 5 Crow testnet integration | 🟡 Full deal Released on Crow's **local simulator**; Worker **deployed** (D23); prices set (D25). Missing: Crow hosting our adapter, a testnet deal |
 | 7 docs | ⏳ provider setup, adding a robot, offer authoring, buyer guide |
 | 8 one real testnet job on the CR3A, operator present | ⏳ |
 
 - **Mini PC:** read-only checks, test suite and fake-robot rehearsal passed on 2026-11-26
   (`docs/setup/minipc-agent-brief.md`, parts 1 and 3). Part 4 (agent connected to the cloud) not done yet.
-- **Crow's own one-run pilot** (D18) runs on the same mini PC with Rafa's bridge, outside this repository. When
-  it is done, record it as the next decision and calibrate estimates, preview budget and timing with its numbers.
+- **Crow's own one-run pilot** (D18) runs on the same mini PC with Rafa's bridge, outside this repository.
+  - Rafa checked the lab's values on 2026-11-30: order hash, Crow's buyer address and key, fingerprint.
+  - Price: 200 tUSDC.
+  - On run day the user sends Rafa the seller address first; Rafa starts Crow's buyer agent, then says go.
+  - When it is done, record it as the next decision and calibrate estimates, preview budget and timing with its
+    numbers.
 - **Safety guards of Crow's pilot bridge** are in the agent (D22); **Crow at `29814a5d`** (2026-11-30) checked
   and ported (D24).
 
 ## Next steps and who does them
 
-1. **The user:** decide the prices (`crow/pricing.json`, base units with 6 decimals: `"20000000"` = 20.00
-   tUSDC). Until then quotes fail.
-2. **Agent:** rebuild `crow/` and redeploy (commands below).
-3. **The user:** send Rafa `crow/seller.json` and `crow/template.json`, plus `ADAPTER_KEY` over a private
+Prices are set (D25): 170 tUSDC + 10 per waypoint, so the pilot's 3-waypoint order costs 200. `crow/pricing.json`
+is in base units with 6 decimals (`"200000000"` = 200 tUSDC); after any change, rebuild `crow/` and redeploy
+(commands below).
+
+1. **The user:** send Rafa `crow/seller.json` and `crow/template.json`, plus `ADAPTER_KEY` over a private
    channel. Ask about a first testnet deal with the rehearsal terms (`crow/rehearsal/`) and the fake robot.
-4. **The user, at the mini PC:** brief part 4a (agent with the fake robot, connected to the cloud); try typing
+2. **The user, at the mini PC:** brief part 4a (agent with the fake robot, connected to the cloud); try typing
    keys before the ENABLE prompt appears (they must be ignored).
-5. **The user + Rafa:** the pilot's live run, then phase 8 (one real ROaaS job, user at the arm).
-6. Optional: `gh repo sync ProSoDiAC/roaas` (the lab's fork is behind).
+3. **The user + Rafa:** the pilot's live run, then phase 8 (one real ROaaS job, user at the arm).
+4. Optional: `gh repo sync ProSoDiAC/roaas` (the lab's fork is behind).
 
 ## Working here
 

@@ -229,4 +229,14 @@ Rafa announced a deploy and a clean-up "to make the outcome more reliable". What
   pnpm build`), and the provider's test environment in `provider/.venv` (Python 3.14), so a new session can run
   the cross-checks without setting anything up.
 
+**D25. Prices anchored at 200 tUSDC per run.** For Crow's pilot Rafa asked for a price of 200 tUSDC ("$200"),
+not 200 base units (0.0002 tUSDC); Crow Test USDC has 6 decimals, so 200 tUSDC is `200000000`. ROaaS takes the
+same anchor:
+
+- **`joint_waypoints`:** 170 tUSDC plus 10 per waypoint. The pilot's order (`crow-case-0001`, 3 waypoints)
+  costs exactly 200 under ROaaS too, by the Worker's own `priceFor`.
+- **`repeatability`:** 170 tUSDC plus 10 per waypoint and repetition (3 waypoints × 5 repetitions: 320).
+- **Funds:** the testnet faucet grants 1,000 tUSDC per request (up to 1,000,000), so a buyer can pay this.
+- These are test tokens with no value; real prices are a later decision (D2).
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

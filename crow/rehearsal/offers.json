@@ -155,8 +155,8 @@
         "token": "0xf1a4b68b201e9eddef8a054fb6a931b849d18504",
         "formula": "base + per_waypoint x waypoints",
         "amounts_base_units": {
-          "base": "PLACEHOLDER",
-          "per_waypoint": "PLACEHOLDER"
+          "base": "170000000",
+          "per_waypoint": "10000000"
         }
       },
       "deliver_within_sec": 259200,
@@ -323,8 +323,8 @@
         "token": "0xf1a4b68b201e9eddef8a054fb6a931b849d18504",
         "formula": "base + per_waypoint x waypoints x repetitions",
         "amounts_base_units": {
-          "base": "PLACEHOLDER",
-          "per_waypoint": "PLACEHOLDER"
+          "base": "170000000",
+          "per_waypoint": "10000000"
         }
       },
       "deliver_within_sec": 259200,

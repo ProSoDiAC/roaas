@@ -3,12 +3,12 @@
   "deliver_within_sec": 259200,
   "joint_waypoints": {
     "formula": "base + per_waypoint x waypoints",
-    "base": "PLACEHOLDER",
-    "per_waypoint": "PLACEHOLDER"
+    "base": "170000000",
+    "per_waypoint": "10000000"
   },
   "repeatability": {
     "formula": "base + per_waypoint x waypoints x repetitions",
-    "base": "PLACEHOLDER",
-    "per_waypoint": "PLACEHOLDER"
+    "base": "170000000",
+    "per_waypoint": "10000000"
   }
 }
