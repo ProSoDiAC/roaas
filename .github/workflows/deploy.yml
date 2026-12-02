@@ -34,7 +34,7 @@ jobs:
           cache-dependency-path: cloud/package-lock.json
       - name: Python tests (fake robot; the cloud and Crow tests need local services and are skipped)
         run: |
-          pip install -e "provider[agent,test]"
+          pip install -e "./provider[agent,test]"
           cd provider && pytest -q
       - name: Type-check the Worker
         run: cd cloud && npm ci && npx tsc --noEmit -p .

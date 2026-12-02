@@ -117,6 +117,7 @@ The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1
 ### Changing the rules (administrator, D29)
 
 The rules are files in the private repository `roaas-ops` (`policies/<robot>.json`). Edit one on GitHub, in the
-browser, commit, then approve the "policy-signing" run when GitHub asks. The workflow signs the next version and
-publishes it; the agent picks it up at once if connected, or when it connects. No personal computer is involved.
+browser, and commit: only the administrator can write there, so the commit is the approval. The workflow signs the
+next version and publishes it; the agent picks it up at once if connected, or when it connects. No personal
+computer is involved.
 

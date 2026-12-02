@@ -58,11 +58,10 @@ with 6 decimals (`"200000000"` = 200 tUSDC); after any change, rebuild `crow/` a
    - the user turns on two-factor authentication on GitHub and Cloudflare;
    - the user creates a Cloudflare API token and adds `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as
      GitHub secrets, in the browser;
-   - the agent creates the private repo `roaas-ops` and its "policy-signing" environment (the user's approval
-     required), puts the signing key straight into its secret, and sets `ADMIN_TOKEN` in the Worker and the ops
-     repo;
+   - the agent creates the private repo `roaas-ops` (GitHub Free: the commit is the approval), puts the signing
+     key straight into its secret, and sets `ADMIN_TOKEN` in the Worker and the ops repo;
    - merge D27, D28 and D29 into `main`: GitHub deploys;
-   - commit `policies/dobot_cr3a.json`, then the user approves: policy v1 is published;
+   - push `policies/dobot_cr3a.json` to `roaas-ops`: its workflow publishes policy v1;
    - the user copies `admin-policy.pub` to the mini PC;
    - delete `~/dev/roaas/secrets/admin-policy.pem*` (never used) and run `wrangler logout` on the Mac.
 2. **Agent:** renders of the new site (robot cards → detail screen), several variants for the user to choose
@@ -96,7 +95,7 @@ ROAAS_CLOUD_E2E=1 CROW_REPO=$HOME/dev/crow .venv/bin/python -m pytest -q   # + l
   personal computer. The Worker's secrets (`ADAPTER_KEY`, `LAB_TOKEN`, `ADMIN_TOKEN`) live in Cloudflare; the
   user keeps backup copies of the first two. Never print them.
 - **Robot rules:** edit `policies/<robot>.json` in the private repo `roaas-ops`; its workflow signs and publishes
-  after the user's approval (D28, D29).
+  on the commit (D28, D29).
 - **Cloudflare blocks Python's default User-Agent** (403, "error code: 1010") on our Worker and on Crow's API.
   Every HTTP request in `roaas` sends `roaas.USER_AGENT`; a test enforces it.
 - **`kits/` stays byte-identical to the lab kit;** a test guards the copy in `provider/roaas/robots/dobot_cr3a/kit/`.

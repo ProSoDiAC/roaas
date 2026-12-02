@@ -378,9 +378,10 @@ PC, the adapter at Crow, and the code on GitHub. Administration moves to GitHub 
 - **Rules.**
   - The robots' policies live in a **private** repository, `roaas-ops`, one file per robot. They list buyers,
     which need not be public, unlike this repository.
-  - Its workflow signs and publishes a policy when its file changes. It runs in a GitHub environment that
-    requires the administrator's approval.
-  - The signing key exists **only** as that environment's secret (`ADMIN_POLICY_KEY`). It is created straight
+  - Its workflow signs and publishes a policy when its file changes. Only the administrator can push to that
+    repository, so the commit is the approval. GitHub Free offers no approval button on private repositories; with
+    GitHub Pro, an environment with a required reviewer can be added.
+  - The signing key exists **only** as that repository's secret (`ADMIN_POLICY_KEY`). It is created straight
     into it, never written to a disk, and has no backup on purpose: if lost or leaked, a new key is made and its
     public half replaces the old one on the lab PCs.
 - **A separate administrator token.** Publishing a policy needs the Worker's `ADMIN_TOKEN`, held only by that
