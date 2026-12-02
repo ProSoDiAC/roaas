@@ -130,18 +130,27 @@ These commands contain secrets, and the last one `--live`, so **the person runs 
 the command lines with the real `<KIT>` path and the URL, and check the output with them. The agent reads each
 deal's terms from Crow's operators: `Test-NetConnection api.crow.direct -Port 443` must succeed.
 
-**4a. First with the fake robot (rehearsal deals only).** Window A: `python C:\roaas\kits\dobot_kit\fake_dobot.py`.
-Window B:
+**4a. First with the fake robot (rehearsal deals only).** The cloud URL is `https://roaas.roaas-cloud.workers.dev`.
+
+First update `C:\roaas` (the code changed after part 3): `git -C C:\roaas pull`, then in `C:\roaas\provider` with
+the virtual environment active `pip install -e ".[agent,test]"` and `pytest -q` (expect no `failed`). If
+`C:\roaas` came from a ZIP, the person downloads a new ZIP instead.
+
+Window A: `python C:\roaas\kits\dobot_kit\fake_dobot.py`. Window B, where the person types the token at a hidden
+prompt (it is not shown on screen and not kept in the history):
 
 ```powershell
 Set-PSReadLineOption -HistorySaveStyle SaveNothing
-$env:ROAAS_LAB_TOKEN = "<the person types it>"
-roaas agent --cloud <URL> --robot-info C:\roaas\kits\dobot_kit\lab_limits_cr3a.json --keys-dir <KIT>\keys --out C:\roaas\rehearsal\episodes
+$s = Read-Host "LAB_TOKEN" -AsSecureString
+$env:ROAAS_LAB_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+roaas agent --cloud https://roaas.roaas-cloud.workers.dev --robot-info C:\roaas\kits\dobot_kit\lab_limits_cr3a.json --keys-dir <KIT>\keys --out C:\roaas\rehearsal\episodes
 ```
 
-- **Expect** `connected to wss://…`. In a third window, with the same `$env:ROAAS_LAB_TOKEN`, run
-  `roaas ops status --cloud <URL>`: agent online, robot ready.
+- **Expect** `connected to wss://roaas.roaas-cloud.workers.dev/api/lab/ws`. In a third window, with the token
+  set the same way, run `roaas ops status --cloud https://roaas.roaas-cloud.workers.dev`: `ACCEPTING JOBS`,
+  agent online, robot ready, on duty. `roaas ops pause` and `roaas ops resume` must change it.
 - Without `--live` the agent drives only `127.0.0.1` and declines any deal with production terms.
+- Stop with Ctrl+C in window B, then window A; `roaas ops status` then shows the agent offline.
 
 **4b. Then the real robot, off duty** (Ctrl+C the rehearsal agent and the fake robot first):
 

@@ -110,6 +110,9 @@ arm was already enabled (mode 5) before the operator confirmed.
 - Fill in the real factory `calibration_date` in the private `robot_info_cr3a.json` on the mini PC.
 - If DobotStudio Pro allows it, set the controller clock, which is about 7 h off.
 - Neither blocks the work: absolute time comes from the PC's NTP clock.
+- **Update 2026-12-02:** DobotStudio Pro allows it (Settings → System settings → System time, administrator
+  role, Default or Manual mode, no project running); the TCP/IP protocol has no command for it. Steps in
+  `docs/setup/controller-clock.md`.
 
 **D18. Crow's one-run pilot coexists with ROaaS.** Rafa's setup page "Sell one robot run through Crow"
 describes a pilot run entirely on the robot PC:
