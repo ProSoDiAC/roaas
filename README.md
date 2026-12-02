@@ -10,10 +10,16 @@ plug in later as adapters, without changing the core.
 > **Status: testnet only.** Deals settle on Ethereum Sepolia in a test token with no value. No real funds,
 > no mainnet keys.
 
+**How it all fits together, with diagrams: [`docs/INFRASTRUCTURE.md`](docs/INFRASTRUCTURE.md).**
+
+> **To change a robot's rules,** edit `policies/<robot>.json` in the private repository `roaas-ops`, in the
+> browser, and commit. GitHub signs and publishes it by itself (D28, D29).
+
 ## Layout
 
 | Path | What it is |
 | --- | --- |
+| `docs/INFRASTRUCTURE.md` | How the pieces fit together, with diagrams: services, a job's life, administration, secrets, safety layers |
 | `CLAUDE.md` | Context for coding agents and new sessions: status, next steps, commands, rules |
 | `kits/dobot_kit/` | The existing lab kit, v0.4.5, unchanged (the robot's private `robot_info_cr3a.json` is replaced by `robot_info_cr3a.example.json`) |
 | `kits/dobot_kit_client/` | The buyer edition of the same kit, v0.4.5 |
