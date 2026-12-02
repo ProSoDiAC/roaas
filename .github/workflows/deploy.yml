@@ -41,6 +41,9 @@ jobs:
 
   deploy:
     needs: test
+    # Only the original repository deploys. Forks (e.g. ProSoDiAC/roaas) run the tests but hold no Cloudflare
+    # secrets, so a deploy there could only fail and e-mail a failure on every sync.
+    if: github.repository == 'matteopiccadaci/roaas'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: cloudflare
