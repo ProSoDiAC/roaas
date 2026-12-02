@@ -169,6 +169,14 @@
         },
         "validate_first": "https://roaas.roaas-cloud.workers.dev/api/validate",
         "fingerprint": "sent by the lab out of band; it is pinned in every deal's signature check"
+      },
+      "propose": {
+        "options": {
+          "offerPrice": "<your price in base units, as a decimal string>",
+          "deliverWithinSec": "<7201 to 1209600>"
+        },
+        "how": "Add these to the quote's options. At or above the list price you are charged the list price; a longer window is granted at once. A lower price, or a shorter window, is decided by the lab's operator: the first quote is refused, the operator is notified, and the decision appears at status_url. Once it is 'accepted', ask for the same quote with the same options again within a day: the offer comes at your price. An accepted proposal serves one deal.",
+        "status_url": "https://roaas.roaas-cloud.workers.dev/api/proposals/<orderSha256>"
       }
     },
     {
@@ -337,6 +345,14 @@
         },
         "validate_first": "https://roaas.roaas-cloud.workers.dev/api/validate",
         "fingerprint": "sent by the lab out of band; it is pinned in every deal's signature check"
+      },
+      "propose": {
+        "options": {
+          "offerPrice": "<your price in base units, as a decimal string>",
+          "deliverWithinSec": "<7201 to 1209600>"
+        },
+        "how": "Add these to the quote's options. At or above the list price you are charged the list price; a longer window is granted at once. A lower price, or a shorter window, is decided by the lab's operator: the first quote is refused, the operator is notified, and the decision appears at status_url. Once it is 'accepted', ask for the same quote with the same options again within a day: the offer comes at your price. An accepted proposal serves one deal.",
+        "status_url": "https://roaas.roaas-cloud.workers.dev/api/proposals/<orderSha256>"
       }
     }
   ]

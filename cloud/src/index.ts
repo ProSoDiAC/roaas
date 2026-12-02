@@ -1,5 +1,7 @@
 // ROaaS job API (Cloudflare Worker). Routes:
-//   public        GET /api/status, GET /api/offers, POST /api/validate {orderText}, GET /t/<job>.enc (encrypted telemetry)
+//   public        GET /api/status, GET /api/offers, POST /api/validate {orderText}, GET /t/<job>.enc (encrypted telemetry),
+//                 GET /api/proposals/<orderSha256> (a price proposal's state, D30)
+//   operator      GET|POST /p/<token> (the one-time link in a proposal's email)
 //   Crow adapter  POST /api/crow/quote, POST /api/crow/jobs, GET /api/crow/jobs/<id>/result   (header X-ROaaS-Key)
 //   lab agent     GET /api/lab/ws (WebSocket), PUT /api/lab/jobs/<id>/telemetry|episode, GET /api/lab/jobs
 //                 (Authorization: Bearer <LAB_TOKEN>)
@@ -28,6 +30,7 @@ export interface Env {
   RESEND_API_KEY?: string;
   NOTIFY_TO: string;
   NOTIFY_FROM: string;
+  LOG_NOTIFY_BODY?: string;  // local tests only: log each notification's text, links included
 }
 
 const deny = (status: number, error: string) =>
@@ -43,6 +46,8 @@ export default {
     if (p === '/api/status' && req.method === 'GET') return forward('/status');
     if (p === '/api/offers' && req.method === 'GET') return Response.json(offers);
     if (p === '/api/validate' && req.method === 'POST') return forward('/validate');
+    if (/^\/api\/proposals\/[0-9a-f]{64}$/.test(p) && req.method === 'GET') return forward(p.slice(4));
+    if (/^\/p\/[A-Za-z0-9_-]{43}$/.test(p) && (req.method === 'GET' || req.method === 'POST')) return forward('/proposal-link/' + p.slice(3));
 
     if (/^\/t\/job-[0-9a-f]{24}\.enc$/.test(p) && req.method === 'GET') return forward('/file' + p);
 

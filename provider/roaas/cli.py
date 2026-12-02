@@ -346,6 +346,24 @@ def cmd_ops(a):
         if not a.job:
             sys.exit(f"[ops] {a.action} needs a job id (see `roaas ops queue`)")
         print(call("POST", f"/api/lab/jobs/{a.job}/{a.action}", {"reason": a.reason} if a.reason else {}))
+    elif a.action == "proposals":
+        rows = call("GET", "/api/lab/proposals")
+        if not rows:
+            print("no price proposals")
+        for p in rows:
+            print(f"{p['id']}  {p['state']:<9} {_tokens(p['offerPrice'])} for {_tokens(p['listPrice'])}, "
+                  f"deliver within {p['deliverWithinSec'] / 3600:g} h, until {p['expiresAt'][:16]}Z  "
+                  f"order {p['orderSha256'][:12]}…")
+    elif a.action in ("accept", "refuse"):
+        if not a.job:
+            sys.exit(f"[ops] {a.action} needs a proposal id (see `roaas ops proposals`)")
+        print(call("POST", f"/api/lab/proposals/{a.job}/{a.action}"))
+
+
+def _tokens(base_units: str, decimals: int = 6) -> str:
+    """Base units of Crow Test USDC (6 decimals) as tUSDC, e.g. '199000000' -> '199 tUSDC'."""
+    whole, frac = divmod(int(base_units), 10 ** decimals)
+    return f"{whole}{('.' + str(frac).rjust(decimals, '0').rstrip('0')) if frac else ''} tUSDC"
 
 
 def main(argv=None):
@@ -436,8 +454,9 @@ def main(argv=None):
                    help="the administrator's token (publishing needs it; showing also works with the lab token)")
     p.set_defaults(func=cmd_policy)
     p = sub.add_parser("ops")
-    p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline"])
-    p.add_argument("job", nargs="?")
+    p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline",
+                                      "proposals", "accept", "refuse"])
+    p.add_argument("job", nargs="?", help="a job id (retry, decline) or a proposal id (accept, refuse)")
     p.add_argument("--cloud", required=True)
     p.add_argument("--reason", help="for decline: why (sent to the operator's email log)")
     p.add_argument("--token-env", default="ROAAS_LAB_TOKEN")

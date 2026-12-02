@@ -54,7 +54,9 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 
 - **Question:** When our job API refuses a quote (for example a joint outside the envelope, or the robot
   offline), can the adapter pass a short reason to the buyer instead of only the status code?
-- **Why:** Today the buyer agent cannot tell what to fix. The workaround is a public `validate` endpoint.
+- **Why:** Today the buyer agent cannot tell what to fix. The workaround is a public `validate` endpoint. Since
+  D30 it matters more: a price proposal waiting for the operator also reaches the buyer as a bare 502; the
+  workaround is the public `GET /api/proposals/<orderSha256>`. Passing our `Retry-After` through would help too.
 - **Status:** open
 - **Answer:**
 - **Date:**

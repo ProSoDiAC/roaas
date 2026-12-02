@@ -187,7 +187,7 @@ token in the `ROAAS_LAB_TOKEN` environment variable.
 
 | Method | Path | Caller | Auth | Purpose |
 |---|---|---|---|---|
-| POST | `/api/crow/quote` | Crow adapter | `X-ROaaS-Key` | Scope consistency, robot online, queue, rate limit, lab validation, price |
+| POST | `/api/crow/quote` | Crow adapter | `X-ROaaS-Key` | Scope consistency, robot online, queue, rate limit, lab validation, price; the buyer's `options.offerPrice` and `options.deliverWithinSec` (D30) |
 | POST | `/api/crow/jobs` | Crow adapter | `X-ROaaS-Key` | Start. Idempotent on `commitmentId`. Requires Held on every operator and terms that name the quoted order; reads `deliverBy` and the buyer |
 | GET | `/api/crow/jobs/{jobId}/result` | Crow adapter | `X-ROaaS-Key` | 202 while the job runs, 200 with `episode.json` |
 | GET (WebSocket) | `/api/lab/ws` | Lab agent | Bearer lab token | Status, validations, jobs |
@@ -197,6 +197,10 @@ token in the `ROAAS_LAB_TOKEN` environment variable.
 | GET | `/t/{jobId}.enc` | Anyone (the buyer) | None | Encrypted full telemetry: useless without the key from the delivery |
 | POST | `/api/validate` | Anyone | None | Detailed reasons why an order would be refused (the adapter hides our error bodies) |
 | GET | `/api/status`, `/api/offers` | Anyone | None | Robot online, accepting, queue; offer catalogue |
+| GET | `/api/proposals/{orderSha256}` | Anyone (the buyer) | None | The state of a price proposal for that order (D30) |
+| GET, POST | `/p/{token}` | The operator | The one-time token in the email | Shows a price proposal; its buttons accept or refuse it |
+| GET | `/api/lab/proposals` | Operator | Bearer lab token | The last 50 price proposals |
+| POST | `/api/lab/proposals/{id}/accept`, `…/refuse` | Operator | Bearer lab token | Decides a price proposal |
 | GET | `/` | Anyone | None | Static site (`cloud/public`) |
 
 - **Storage:** the Durable Object's SQLite holds quotes, jobs, events, status, and files in 1 MB chunks. A

@@ -396,4 +396,30 @@ PC, the adapter at Crow, and the code on GitHub. Administration moves to GitHub 
 - **Development.** The repository is the only source of truth; work can be done from any computer, or from
   Claude Code on the web.
 
+**D30. A buyer's proposed price is decided by the operator, not by a rule.** Rafa's next test (2026-12-02): his
+buyer agent reads our catalogue and asks for a job at a different price (1 tUSDC less), at a time he does not
+announce, with 4 days to deliver. The user's decision, after talking to Rafa: no automatic discount; the person
+responsible for the robot accepts or refuses the proposed price.
+
+- **The way in.** Crow's protocol has no negotiation message (its PRD: "agents negotiate out of band"; ADR-0055:
+  "choosing among quotes and asking again"). Crow's seller adapter does take buyer `options`, declared in
+  `seller.json` and passed to our quote API. We declare two: `offerPrice` (base units, a decimal string) and
+  `deliverWithinSec` (7201 s to 14 days).
+- **What needs the operator.** A price below the list, or a window shorter than ours. At or above the list price,
+  the list price is charged; a longer window is granted at once.
+- **The quote is synchronous,** so it cannot wait for a person. The first quote is refused (503); the Worker stores
+  the proposal, emails the operator a one-time link, and publishes the proposal's state at
+  `GET /api/proposals/<orderSha256>`. Once accepted, the same quote asked again within a day is priced at the
+  proposal. Crow's adapter turns our refusal into a generic 502 (Q4), so the buyer learns the state from that
+  address, and from our catalogue's `how_to_order.propose`.
+- **The link.** 32 random bytes; only its SHA-256 is stored, and it is cleared at the decision. It works for a
+  day. `GET` shows the proposal; only the page's buttons (`POST`) decide, because mail scanners open links.
+  Whoever reads the operator's mailbox can decide a price, but cannot move the arm: a funded job still needs
+  `ENABLE` or the signed policy (D27, D28). `roaas ops accept|refuse` does the same from the lab PC.
+- **Limits.** A proposal is bound to one order (its SHA-256, which includes the order's nonce), price and window.
+  One accepted proposal serves one deal. At most 5 wait at the same time, which bounds the emails; the quote
+  credentials (D27) already bound who can ask.
+- **Email.** Operator notifications go to the user's own address through Resend; `RESEND_API_KEY` and `NOTIFY_TO`
+  are Worker secrets (the repository is public).
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

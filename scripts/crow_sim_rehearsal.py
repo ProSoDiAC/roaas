@@ -8,7 +8,11 @@ buy-with-signer.ts (Crow's buyer)                       ROaaS Worker (wrangler d
 Nothing touches a real robot (fake_dobot.py) or a real network (Crow's local chain, test tokens only).
 
 Usage, from the roaas repository:
-  python scripts/crow_sim_rehearsal.py <built clone of github.com/rafaeldavid/crow> . <empty work dir> <python with roaas deps>
+  python scripts/crow_sim_rehearsal.py <built clone of github.com/rafaeldavid/crow> . <empty work dir> <python with roaas deps> [--proposal]
+
+With --proposal (D30) the buyer proposes 1 tUSD below the list price and a 4-day window: the first quote is refused,
+the operator accepts through the email's one-time link (read from the Worker's log), and the second quote is offered
+at the proposed price.
 Needs: Node >= 22.18 with corepack (pnpm 12.16.1), `npm install` in cloud/, Python with cryptography + websockets.
 Logs of every process stay in the work dir (sim.log, worker.log, fake.log, agent.log, adapter.log, buyer-*.out).
 """
@@ -22,8 +26,10 @@ import sys
 import time
 from pathlib import Path
 
-CROW, REPO, WORK = (Path(a).resolve() for a in sys.argv[1:4])
-PY = Path(os.path.abspath(sys.argv[4]))                 # absolute, but not resolved: a venv's python is a symlink
+PROPOSAL = "--proposal" in sys.argv
+ARGS = [a for a in sys.argv[1:] if a != "--proposal"]
+CROW, REPO, WORK = (Path(a).resolve() for a in ARGS[0:3])
+PY = Path(os.path.abspath(ARGS[3]))                     # absolute, but not resolved: a venv's python is a symlink
 WORK.mkdir(parents=True, exist_ok=True)
 KIT = REPO / "kits" / "dobot_kit"
 ADAPTER_KEY, LAB_TOKEN = "sim-adapter-key-123", "sim-lab-token-456"
@@ -84,7 +90,7 @@ try:
     start("worker", ["npx", "--no-install", "wrangler", "dev", "--port", "8799", "--ip", "127.0.0.1",
                      "--persist-to", str(WORK / "wstate"), "--var", f"ADAPTER_KEY:{ADAPTER_KEY}",
                      "--var", f"LAB_TOKEN:{LAB_TOKEN}", "--var", f"OPERATORS:{OPS}",
-                     "--var", "PUBLIC_BASE:https://roaas-dev.example.workers.dev",
+                     "--var", "PUBLIC_BASE:https://roaas-dev.example.workers.dev", "--var", "LOG_NOTIFY_BODY:1",
                      "--var", f"PRICING_JSON:{json.dumps(PRICING)}"], REPO / "cloud",
           {"WRANGLER_SEND_METRICS": "false", "CI": "1"})
     wait_port(8799, name="worker")
@@ -138,15 +144,49 @@ try:
     scope = json.loads(subprocess.run([str(PY), "-m", "roaas.cli", "scope", str(WORK / "order.json")],
                                       capture_output=True, text=True, env={**os.environ, **env_py}).stdout)
     buyer_env = {"HOLDBACK_OPERATORS": OPS, "CROW_QUOTE_CREDENTIAL": QUOTE_CREDENTIAL}   # D27: quotes need a credential
-    r = subprocess.run(["node", str(CROW / "examples" / "buy-with-signer.ts"), "http://127.0.0.1:8791/quote",
-                        str(WORK / "buyer-keys"), json.dumps(scope), "100000000", "http://127.0.0.1:8791/defaults"],
-                       cwd=WORK, capture_output=True, text=True, env={**os.environ, **buyer_env}, timeout=300)
+    options = {"offerPrice": "21000000", "deliverWithinSec": 4 * 86400} if PROPOSAL else None   # list price: 22 tUSD
+
+    def buyer_quote(tag):
+        return subprocess.run(["node", str(CROW / "examples" / "buy-with-signer.ts"), "http://127.0.0.1:8791/quote",
+                               str(WORK / "buyer-keys"), json.dumps(scope), "100000000", "http://127.0.0.1:8791/defaults",
+                               *([json.dumps(options)] if options else [])],
+                              cwd=WORK, capture_output=True, text=True, env={**os.environ, **buyer_env}, timeout=300)
+
+    for _ in range(120):                                          # the lab must be accepting before any quote
+        st = json.loads(urllib.request.urlopen("http://127.0.0.1:8799/api/status").read())
+        if st.get("accepting"):
+            break
+        time.sleep(0.5)
+    else:
+        raise SystemExit(f"the lab never accepted quotes: {st}")
+    if PROPOSAL:
+        r = buyer_quote("proposal")
+        (WORK / "buyer-proposal.out").write_text(r.stdout + "\n--- stderr ---\n" + r.stderr)
+        if r.returncode == 3:
+            raise SystemExit(f"the proposal was offered before the operator decided; see {WORK}/buyer-proposal.out")
+        status = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8799/api/proposals/{scope['orderSha256']}").read())
+        print(f"[e2e] proposal refused for now (buyer exit {r.returncode}); status: {status['proposals'][0]['state']}")
+        token = re.findall(r"/p/([A-Za-z0-9_-]{43})", (WORK / "worker.log").read_text(errors="replace"))[-1]
+        page = urllib.request.urlopen(f"http://127.0.0.1:8799/p/{token}").read().decode()
+        assert "21 tUSDC" in page and "22 tUSDC" in page, page
+        done = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:8799/p/{token}", data=b"decision=accept",
+                                                             method="POST")).read().decode()
+        assert "Accepted" in done, done
+        print("[e2e] the operator accepted through the email's link")
+    r = buyer_quote("offer")
     (WORK / "buyer-quote.out").write_text(r.stdout + "\n--- stderr ---\n" + r.stderr)
     print(f"[e2e] buyer quote: exit {r.returncode}")
     approve = [l for l in r.stderr.splitlines() if "approve" in l and "buy-with-signer" in l]
     if r.returncode != 3 or not approve:
         raise SystemExit(f"buyer did not stop for approval; see {WORK}/buyer-quote.out")
     cid = re.search(r"0x[0-9a-f]{64}", approve[-1]).group(0)
+    if PROPOSAL:
+        try:
+            terms = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8787/v1/commitments/{cid}/terms").read())
+            t = terms.get("terms", terms)
+            print(f"[e2e] offered price {t['price']['amount']} (proposed 21000000), timing {json.dumps(t['timing'])}")
+        except Exception as e:                                  # only a report: the buyer's own output has the price
+            print(f"[e2e] terms not read from the operator ({e}); see {WORK}/buyer-quote.out")
     print(f"[e2e] offer {cid[:18]}… shown to the buyer; approving (funds the hold)")
     r = subprocess.run(["node", str(CROW / "examples" / "buy-with-signer.ts"), "approve", str(WORK / "buyer-keys"), cid,
                         "100000000"], cwd=WORK, capture_output=True, text=True, env={**os.environ, **buyer_env}, timeout=900)

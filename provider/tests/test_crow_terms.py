@@ -56,6 +56,12 @@ def test_adapter_config_guards_the_delivery_window():
     assert "quoteAuth" not in ct.adapter_config("https://x.app", quote_auth=False)
 
 
+def test_buyers_may_propose_a_price_and_a_window():
+    opts = ct.adapter_config("https://x.app")["options"]
+    assert opts["offerPrice"] == {"type": "string", "pattern": "^[1-9][0-9]{0,30}$"}
+    assert opts["deliverWithinSec"] == {"type": "integer", "min": 7201, "max": 1209600}
+
+
 def test_scope_for_orders():
     raw = (KIT / "example_order.json").read_bytes()
     scope = ct.scope_for_order(raw)

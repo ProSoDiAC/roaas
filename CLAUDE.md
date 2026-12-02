@@ -18,7 +18,7 @@ against deterministic checks; the payment is released only if they pass.
 - **Seller adapter:** Crow's own, hosted by Crow (contact: Rafa), configured with `crow/seller.json` and
   `crow/template.json`.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D24);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D30);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-02)
@@ -47,6 +47,11 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
     key.
     Current limits: speed at most 75%, at most 10 runs a day, a 10 s warning.
   - The operator's pause and off-duty switches hold funded jobs in the cloud.
+- **Price proposals (D30):** a buyer may add `options.offerPrice` (below the list) or a shorter
+  `options.deliverWithinSec` to a quote; the operator accepts or refuses from a one-time link in an email (or
+  `roaas ops accept|refuse`), and the buyer asks again. State: `GET /api/proposals/<orderSha256>`. Rehearsal:
+  `scripts/crow_sim_rehearsal.py … --proposal`. Emails go out once the user has set the Worker secrets
+  `RESEND_API_KEY` and `NOTIFY_TO` in the Cloudflare dashboard (`docs/setup/cloudflare.md`).
   - Still missing: the camera, and the university safety office's approval.
 
 ## Next steps and who does them
@@ -67,7 +72,9 @@ with 6 decimals (`"200000000"` = 200 tUSDC); a push to `main` rebuilds nothing b
    - both quote credentials (his adapter's `ROAAS_QUOTE_CREDENTIALS`), and the `rafa` one for Crow's buyer agent
      (`CROW_QUOTE_CREDENTIAL`).
 
-   Then agree a first ROaaS testnet deal, with the rehearsal terms and the fake robot first.
+   Then agree a first ROaaS testnet deal, with the rehearsal terms and the fake robot first. Rafa's next test
+   (week of 2026-12-07): his agent proposes a price 1 tUSDC below the list with a 4-day window, unannounced (D30).
+   He needs the `seller.json` with the D30 options, and the buyer address his agent will use (for the policy).
 2. **Agent:** renders of the new site (robot cards → detail screen), several variants for the user to choose.
 3. **The user, at the mini PC, when switching to automatic mode:**
    - `git -C C:\roaas pull` and `pip install -e ".[agent,test]"`;

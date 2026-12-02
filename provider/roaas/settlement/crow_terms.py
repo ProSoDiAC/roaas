@@ -36,6 +36,13 @@ B64 = "^[A-Za-z0-9+/]+={0,2}$"
 TIMING = {"offerExpiresInSec": 3600, "fundWithinSec": 7200, "deliverWithinSec": 259200,
           "judgeWithinSec": 600, "fallbackWithinSec": 600, "appealWindowSec": 0, "appealDecideSec": 600}
 MIN_DELIVER_WITHIN_SEC = 7201          # the operators refuse 7200 or less (fundBy < deliverBy), D18
+MAX_DELIVER_WITHIN_SEC = 1_209_600     # 14 days: the longest window a buyer may ask for (D30)
+# What a buyer may add to a quote (D30). A lower price or a shorter window waits for the lab's operator; the Worker
+# (cloud/src/proposals.ts) holds the same bounds.
+QUOTE_OPTIONS = {
+    "offerPrice": {"type": "string", "pattern": "^[1-9][0-9]{0,30}$"},
+    "deliverWithinSec": {"type": "integer", "min": MIN_DELIVER_WITHIN_SEC, "max": MAX_DELIVER_WITHIN_SEC},
+}
 JOB_API_KEY_ENV, JOB_API_KEY_HEADER = "ROAAS_JOB_API_KEY", "X-ROaaS-Key"
 # Crow's adapter serves a quote only to a buyer that sends one of these credentials (Authorization: Bearer), one per
 # buyer, comma-separated in this variable on the adapter's host (decision D27: access by credentials).
@@ -155,6 +162,7 @@ def adapter_config(job_api_base: str, payout_address: str = "", timing: Optional
     return {
         "template": "template.json",
         "scope": SCOPE_RULES,
+        "options": QUOTE_OPTIONS,
         "sellerApi": {"baseUrl": base, "auth": {"env": JOB_API_KEY_ENV, "header": JOB_API_KEY_HEADER},
                       "quote": f"{base}api/crow/quote", "start": f"{base}api/crow/jobs",
                       "result": f"{base}api/crow/jobs/{{jobId}}/result"},
@@ -258,6 +266,15 @@ def offers_catalog(adapter, pricing: dict, job_api_base: str, limits: Optional[d
                           "orderSha256": "<sha256 of orderText>"},
                 "validate_first": job_api_base.rstrip("/") + "/api/validate",
                 "fingerprint": "sent by the lab out of band; it is pinned in every deal's signature check"},
+            "propose": {
+                "options": {"offerPrice": "<your price in base units, as a decimal string>",
+                            "deliverWithinSec": f"<{MIN_DELIVER_WITHIN_SEC} to {MAX_DELIVER_WITHIN_SEC}>"},
+                "how": "Add these to the quote's options. At or above the list price you are charged the list price; a "
+                       "longer window is granted at once. A lower price, or a shorter window, is decided by the lab's "
+                       "operator: the first quote is refused, the operator is notified, and the decision appears at "
+                       "status_url. Once it is 'accepted', ask for the same quote with the same options again within "
+                       "a day: the offer comes at your price. An accepted proposal serves one deal.",
+                "status_url": job_api_base.rstrip("/") + "/api/proposals/<orderSha256>"},
         })
     return {"provider": "ROaaS", "network": "Ethereum Sepolia testnet (Crow Test USDC, no value)", "offers": offers}
 

@@ -68,6 +68,8 @@ starts.
 | `roaas ops pause` / `roaas ops resume` (with `--cloud <cloud>`) | A temporary stop for new quotes, for example during maintenance |
 | `roaas ops retry <job> --cloud <cloud>` | Sends a waiting, failed or declined job to the agent again (refused in the last 10 min before its deadline) |
 | `roaas ops decline <job> --cloud <cloud> --reason "…"` | Refuses a job without being at the robot |
+| `roaas ops proposals --cloud <cloud>` | The last 50 price proposals, with their states |
+| `roaas ops accept <proposal>` / `roaas ops refuse <proposal>` (with `--cloud <cloud>`) | Decides a price proposal, like the buttons behind the email's link |
 
 ## End of a session
 
@@ -115,6 +117,24 @@ The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1
   the robot are sent again and may start. Pause first if you do not want that.
 - **Still missing (D27):** the camera and the university safety office's approval. Until then the pause switch is
   the only protection while someone is in the cell.
+
+## Price proposals (D30)
+
+A buyer may propose a price below the list price, or a shorter delivery window than ours (3 days). Neither is
+decided by a rule: **you decide**, and nothing is paid or run until you accept.
+
+1. The first quote is refused, and you get an email: `[ROaaS] price proposal: 199 tUSDC for 200 tUSDC`. It names
+   the order (task, waypoints, speed, estimated motion), both prices and the delivery window.
+2. Open the link in the email and press **Accept** or **Refuse**. The link works once and for one day. Opening it
+   decides nothing (mail scanners open links by themselves); only the buttons do. From the lab PC,
+   `roaas ops accept <proposal>` or `roaas ops refuse <proposal>` does the same.
+3. If you accept, the buyer asks for the quote again within a day and gets an offer at the proposed price. One
+   accepted proposal serves one deal.
+4. Once funded, the job is approved at the arm as usual: `ENABLE`, or the signed policy in automatic mode. The
+   `funded` email shows the price.
+
+A higher price than the list is never charged: the buyer pays the list price. A longer window than ours is
+granted at once. At most 5 proposals wait at the same time; the next ones are refused until you decide.
 
 ### Changing the rules (administrator, D29)
 

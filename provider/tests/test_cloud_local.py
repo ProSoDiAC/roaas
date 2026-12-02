@@ -6,6 +6,7 @@ Crow's own check-delivery.ts against the rehearsal terms.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -26,6 +27,7 @@ ADAPTER_KEY, LAB_TOKEN, ADMIN_TOKEN = "test-adapter-key", "test-lab-token", "tes
 PRICING = {"token": "0x00000000000000000000000000000000000000aa", "deliver_within_sec": 86400,
            "joint_waypoints": {"formula": "base + per_waypoint x waypoints", "base": "20000000", "per_waypoint": "1000000"},
            "repeatability": {"formula": "x", "base": "30000000", "per_waypoint": "1000000"}}
+WRANGLER_LOG = {}
 
 
 def call(base, method, path, body=None, key=ADAPTER_KEY, headers=None):
@@ -43,12 +45,14 @@ def call(base, method, path, body=None, key=ADAPTER_KEY, headers=None):
 @pytest.fixture(scope="module")
 def cloud(tmp_path_factory):
     port = free_port()
-    log = open(tmp_path_factory.mktemp("wrangler-log") / "wrangler.log", "w")
+    WRANGLER_LOG["path"] = tmp_path_factory.mktemp("wrangler-log") / "wrangler.log"
+    log = open(WRANGLER_LOG["path"], "w")
     env = dict(os.environ, WRANGLER_SEND_METRICS="false", CI="1")
     proc = subprocess.Popen(
         ["npx", "--no-install", "wrangler", "dev", "--port", str(port), "--ip", "127.0.0.1",
          "--persist-to", str(tmp_path_factory.mktemp("wrangler-state")),
          "--var", f"ADAPTER_KEY:{ADAPTER_KEY}", "--var", f"LAB_TOKEN:{LAB_TOKEN}", "--var", f"ADMIN_TOKEN:{ADMIN_TOKEN}", "--var", "SKIP_HELD_CHECK:1",
+         "--var", "LOG_NOTIFY_BODY:1",                     # the proposal emails' links, read back from the log
          # the public https address the deployed Worker would have (links in deliveries must be https)
          "--var", "PUBLIC_BASE:https://roaas-dev.example.workers.dev",
          "--var", f"PRICING_JSON:{json.dumps(PRICING)}"],
@@ -192,6 +196,118 @@ def test_operator_pause_and_off_duty(cloud, agent):
     r = subprocess.run([sys.executable, "-m", "roaas.cli", "ops", "status", "--cloud", cloud], capture_output=True,
                        text=True, timeout=60, env=dict(os.environ, ROAAS_LAB_TOKEN=LAB_TOKEN, PYTHONPATH=str(REPO / "provider")))
     assert r.returncode == 0 and "ACCEPTING JOBS" in r.stdout, r.stdout + r.stderr
+
+
+# ------------------------------------------------------------------ price proposals (D30)
+TWO_WAYPOINTS = {"speed_factor": 50, "waypoints": [[5, -5, 10, 10, -10, 20], [-5, 5, -10, -10, 10, -20]]}   # list: 22
+
+
+def proposal_scope(tag, nonce):
+    return scope_of(encode_task("dobot_cr3a", "joint_waypoints", f"proposal-{tag}", nonce, TWO_WAYPOINTS,
+                                issued_at_utc="2026-12-02T00:00:00Z"))
+
+
+def last_link_token():
+    """The one-time link of the latest proposal email (logged, not sent, in local tests)."""
+    for _ in range(20):
+        found = re.findall(r"/p/([A-Za-z0-9_-]{43})", WRANGLER_LOG["path"].read_text(errors="replace"))
+        if found:
+            return found[-1]
+        time.sleep(0.25)
+    pytest.fail("no proposal link in the Worker's log")
+
+
+def form(base, path, fields):
+    data = "&".join(f"{k}={v}" for k, v in fields.items()).encode()
+    req = urllib.request.Request(base + path, data=data, method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def test_quote_options_at_or_above_our_terms_need_no_operator(cloud, agent):
+    scope = proposal_scope("list", "11" * 16)
+    for opts, price, window in [({"offerPrice": "22000000"}, "22000000", 86400),
+                                ({"offerPrice": "30000000"}, "22000000", 86400),    # never above the list price
+                                ({"deliverWithinSec": 4 * 86400}, "22000000", 4 * 86400)]:
+        code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope, "options": opts})
+        assert code == 200, body
+        q = json.loads(body)
+        assert q["price"]["amount"] == price and q["deliverWithinSec"] == window, (opts, q)
+    for bad in ({"offerPrice": "21.5"}, {"offerPrice": 21000000}, {"deliverWithinSec": 7200},
+                {"deliverWithinSec": 15 * 86400}):
+        code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope, "options": bad})
+        assert code == 400 and b"options." in body, (bad, body)
+
+
+def test_a_lower_price_waits_for_the_operator_then_prices_the_quote(cloud, agent):
+    scope = proposal_scope("accept", "22" * 16)
+    ask = {"scope": scope, "options": {"offerPrice": "21000000", "deliverWithinSec": 4 * 86400}}
+    code, body = call(cloud, "POST", "/api/crow/quote", ask)
+    assert code == 503, body
+    first = json.loads(body)
+    assert first["proposal"]["state"] == "pending" and first["statusUrl"].endswith("/api/proposals/" + scope["orderSha256"])
+    token = last_link_token()
+    code, body = call(cloud, "POST", "/api/crow/quote", ask)                 # asked again: the same proposal, no new mail
+    assert code == 503 and json.loads(body)["proposal"]["id"] == first["proposal"]["id"]
+    assert last_link_token() == token
+    public = json.loads(call(cloud, "GET", f"/api/proposals/{scope['orderSha256']}", key=None)[1])
+    assert [(p["state"], p["offerPrice"]) for p in public["proposals"]] == [("pending", "21000000")]
+    assert "token" not in json.dumps(public) and token not in json.dumps(public)
+
+    code, page = call(cloud, "GET", f"/p/{token}", key=None)                 # the email's link only shows the page
+    assert code == 200 and b"21 tUSDC" in page and b"22 tUSDC" in page and b"4 days" in page
+    assert json.loads(call(cloud, "GET", f"/api/proposals/{scope['orderSha256']}", key=None)[1])["proposals"][0]["state"] == "pending"
+    code, page = form(cloud, f"/p/{token}", {"decision": "accept"})
+    assert code == 200 and b"Accepted" in page
+    assert form(cloud, f"/p/{token}", {"decision": "refuse"})[0] == 410     # one use
+    assert call(cloud, "GET", f"/p/{token}", key=None)[0] == 410
+
+    code, body = call(cloud, "POST", "/api/crow/quote", ask)
+    assert code == 200, body
+    q = json.loads(body)
+    assert q["price"]["amount"] == "21000000" and q["deliverWithinSec"] == 4 * 86400
+    # a deal at that price uses the proposal up (paused, so the agent does not run it)
+    assert lab_call(cloud, "POST", "/api/lab/ops/pause", {})[0] == 200
+    try:
+        cid = "0x" + "d2" * 32
+        code, body = call(cloud, "POST", "/api/crow/jobs", {"commitmentId": cid, "quoteId": q["quoteId"], "scope": scope},
+                          headers={"Idempotency-Key": cid})
+        assert code == 200, body
+        job_id = json.loads(body)["jobId"]
+        assert lab_call(cloud, "POST", f"/api/lab/jobs/{job_id}/decline", {"reason": "test"})[0] == 200
+    finally:
+        lab_call(cloud, "POST", "/api/lab/ops/resume", {})
+    code, body = call(cloud, "POST", "/api/crow/quote", ask)
+    assert code == 409 and b"already used" in body
+
+
+def test_the_operator_can_refuse_from_the_lab_pc(cloud, agent):
+    scope = proposal_scope("refuse", "33" * 16)
+    ask = {"scope": scope, "options": {"offerPrice": "1000000"}}
+    assert call(cloud, "POST", "/api/crow/quote", ask)[0] == 503
+    token = last_link_token()
+    pid = next(p["id"] for p in json.loads(lab_call(cloud, "GET", "/api/lab/proposals")[1])
+               if p["orderSha256"] == scope["orderSha256"])
+    assert call(cloud, "GET", "/api/lab/proposals", key=None)[0] == 401
+    r = subprocess.run([sys.executable, "-m", "roaas.cli", "ops", "refuse", pid, "--cloud", cloud], capture_output=True,
+                       text=True, timeout=60, env=dict(os.environ, ROAAS_LAB_TOKEN=LAB_TOKEN, PYTHONPATH=str(REPO / "provider")))
+    assert r.returncode == 0 and "refused" in r.stdout, r.stdout + r.stderr
+    code, body = call(cloud, "POST", "/api/crow/quote", ask)
+    assert code == 409 and b"refused" in body
+    assert call(cloud, "GET", f"/p/{token}", key=None)[0] == 410            # the link died with the decision
+    r = subprocess.run([sys.executable, "-m", "roaas.cli", "ops", "proposals", "--cloud", cloud], capture_output=True,
+                       text=True, timeout=60, env=dict(os.environ, ROAAS_LAB_TOKEN=LAB_TOKEN, PYTHONPATH=str(REPO / "provider")))
+    assert r.returncode == 0 and f"{pid}  refused   1 tUSDC for 22 tUSDC" in r.stdout, r.stdout
+
+
+def test_a_shorter_window_also_waits_for_the_operator(cloud, agent):
+    scope = proposal_scope("short", "44" * 16)
+    code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope, "options": {"deliverWithinSec": 3 * 3600}})
+    assert code == 503 and json.loads(body)["proposal"]["offerPrice"] == "22000000"
 
 
 def test_lab_offline_means_no_quotes_and_jobs_wait(cloud, agent):

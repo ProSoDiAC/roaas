@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
 import { checkScope, priceFor, sha256Hex, type Pricing } from './order';
+import * as P from './proposals';
 import pricingFile from '../../crow/pricing.json';
 
 const ACTIVE = ['started', 'claimed', 'awaiting_approval', 'running', 'failed'];
@@ -37,6 +38,14 @@ export class Lab extends DurableObject<Env> {
       telemetry_sha256 TEXT, telemetry_bytes INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS events (job_id TEXT, ts INTEGER, state TEXT, detail TEXT)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)`);
+    // Price proposals (D30): the email link's token is kept only as its SHA-256, and cleared once used.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS proposals (id TEXT PRIMARY KEY, order_sha256 TEXT, scope TEXT,
+      list_price TEXT, offer_price TEXT, deliver_within_sec INTEGER, estimate TEXT, state TEXT, token_hash TEXT,
+      created_ms INTEGER, decided_ms INTEGER, expires_ms INTEGER)`);
+    if (this.kvGet('schema') === null) {                    // quotes priced from a proposal name it
+      try { this.sql.exec('ALTER TABLE quotes ADD COLUMN proposal_id TEXT'); } catch { /* already there */ }
+      this.kvSet('schema', '2');
+    }
     // Files live here, not in R2: the Workers Free plan includes SQLite storage in Durable Objects.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS files (name TEXT, idx INTEGER, data BLOB, created_ms INTEGER,
       PRIMARY KEY (name, idx))`);
@@ -115,7 +124,11 @@ export class Lab extends DurableObject<Env> {
 
   private notify(subject: string, text: string) {
     const { RESEND_API_KEY: key, NOTIFY_TO: to, NOTIFY_FROM: from } = this.env;
-    if (!key || !to) { console.log(`notify (no email configured): ${subject}`); return; }
+    if (!key || !to) {
+      console.log(`notify (no email configured): ${subject}`);
+      if (this.env.LOG_NOTIFY_BODY === '1') console.log(`notify body: ${text}`);   // local tests only: holds links
+      return;
+    }
     this.ctx.waitUntil(fetch('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ from, to: [to], subject: `[ROaaS] ${subject}`, text }),
@@ -175,7 +188,7 @@ export class Lab extends DurableObject<Env> {
     try {
       if (p === '/status') return json(this.status());
       if (p === '/validate') return this.validate(req);
-      if (p === '/crow/quote') return this.quote(req);
+      if (p === '/crow/quote') return this.quote(req, url.origin);
       if (p === '/crow/jobs') return this.start(req, url.origin);
       let m = p.match(/^\/crow\/jobs\/([A-Za-z0-9-]{1,80})\/result$/);
       if (m) return this.result(m[1]!);
@@ -192,6 +205,13 @@ export class Lab extends DurableObject<Env> {
       if (op && req.method === 'POST') return this.operator(op[1]!);
       m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(retry|decline)$/);
       if (m && req.method === 'POST') return m[2] === 'retry' ? this.retry(m[1]!, url.origin) : this.decline(m[1]!, req);
+      let pr = p.match(/^\/proposals\/([0-9a-f]{64})$/);
+      if (pr && req.method === 'GET') return this.proposalsOf(pr[1]!);
+      pr = p.match(/^\/proposal-link\/([A-Za-z0-9_-]{43})$/);
+      if (pr) return this.proposalLink(pr[1]!, req);
+      if (p === '/lab/proposals' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM proposals ORDER BY created_ms DESC LIMIT 50').toArray().map((r) => P.publicView(r)));
+      pr = p.match(/^\/lab\/proposals\/(p-[0-9a-f]{24})\/(accept|refuse)$/);
+      if (pr && req.method === 'POST') { const d = this.decide(pr[1]!, pr[2] as 'accept' | 'refuse', 'roaas ops'); return json(d.error ? { error: d.error } : d.view, d.status); }
       if (p === '/lab/jobs') return json(this.sql.exec('SELECT id, commitment_id, buyer, state, detail, deliver_by_ms, updated_ms FROM jobs ORDER BY created_ms DESC LIMIT 50').toArray());
       return json({ error: 'not found' }, 404);
     } catch (e) {
@@ -214,7 +234,7 @@ export class Lab extends DurableObject<Env> {
     return json(v, v.ok ? 200 : 422);
   }
 
-  private async quote(req: Request): Promise<Response> {
+  private async quote(req: Request, origin: string): Promise<Response> {
     const body = (await req.json().catch(() => ({}))) as Json;
     const { order, error } = await checkScope(body.scope, this.env.ROBOT_ID);
     if (error) return json({ error }, 400);
@@ -230,14 +250,94 @@ export class Lab extends DurableObject<Env> {
     const pricing = this.pricing();
     const price = priceFor(pricing, body.scope.task, order);
     if (price.error) return json({ error: price.error }, 503);
-    const deliverWithinSec = Math.max(7201, Number(pricing.deliver_within_sec ?? 259200));
+    const ourDeliverSec = this.ourDeliverSec(pricing);
+    const asked = P.askedTerms(body.options, price.amount!, ourDeliverSec);
+    if (asked.error) return json({ error: asked.error }, 400);
+    let proposalId: string | null = null;
+    if (asked.needsOperator) {                              // below our price or window: the operator decides (D30)
+      const d = await this.proposalFor(body.scope, price.amount!, asked, v.estimate, origin);
+      if (!d.accepted) return d.response!;
+      proposalId = d.id!;
+    }
+    const deliverWithinSec = asked.deliverWithinSec;
     const validForSec = Number(this.env.QUOTE_VALID_SEC);
     const id = `q-${crypto.randomUUID()}`;
     const now = Date.now();
-    this.sql.exec('INSERT INTO quotes VALUES (?, ?, ?, ?, ?, ?, ?)', id, buyer, JSON.stringify(body.scope), price.amount!,
-      deliverWithinSec, now, now + validForSec * 1000);
-    return json({ price: { token: pricing.token, amount: price.amount }, quoteId: id, deliverWithinSec, validForSec,
+    this.sql.exec(`INSERT INTO quotes (id, buyer, scope, price, deliver_within_sec, created_ms, expires_ms, proposal_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, buyer, JSON.stringify(body.scope), asked.price, deliverWithinSec, now,
+      now + validForSec * 1000, proposalId);
+    return json({ price: { token: pricing.token, amount: asked.price }, quoteId: id, deliverWithinSec, validForSec,
                   estimate: v.estimate });
+  }
+
+  private ourDeliverSec(pricing: Pricing): number {
+    return Math.max(P.MIN_DELIVER_SEC, Number(pricing.deliver_within_sec ?? 259200));
+  }
+
+  // ------------------------------------------------------------------ price proposals (D30)
+  /** The proposal for this order, price and window: accepted, or a refusal that says why the quote waits. */
+  private async proposalFor(scope: Json, listPrice: string, asked: P.Asked, estimate: Json, origin: string):
+      Promise<{ accepted: boolean; id?: string; response?: Response }> {
+    const base = this.env.PUBLIC_BASE || origin;
+    const statusUrl = `${base}/api/proposals/${scope.orderSha256}`;
+    const id = 'p-' + (await sha256Hex(`${scope.orderSha256}:${asked.price}:${asked.deliverWithinSec}`)).slice(0, 24);
+    const now = Date.now();
+    const old = this.sql.exec('SELECT * FROM proposals WHERE id = ?', id).toArray()[0] as Json | undefined;
+    const state = old ? P.stateOf(old, now) : 'none';
+    const answer = (status: number, error: string, view?: Json, retry = false) => ({ accepted: false,
+      response: json({ error, proposal: view, statusUrl }, status, retry ? { 'retry-after': String(P.RETRY_AFTER_SEC) } : {}) });
+    if (state === 'accepted') return { accepted: true, id };
+    if (state === 'refused') return answer(409, 'the operator refused this proposal', P.publicView(old!));
+    if (state === 'used') return answer(409, 'this proposal was already used for a deal', P.publicView(old!));
+    if (state === 'pending') return answer(503, 'the proposal waits for the operator; ask again once it is accepted', P.publicView(old!), true);
+    const waiting = this.sql.exec("SELECT COUNT(*) AS n FROM proposals WHERE state = 'pending' AND expires_ms > ?", now).one().n as number;
+    if (waiting >= P.MAX_PENDING) return answer(503, 'too many proposals wait for the operator; try later', undefined, true);
+    const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    this.sql.exec(`INSERT OR REPLACE INTO proposals (id, order_sha256, scope, list_price, offer_price, deliver_within_sec,
+      estimate, state, token_hash, created_ms, decided_ms, expires_ms) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL, ?)`,
+      id, scope.orderSha256, JSON.stringify(scope), listPrice, asked.price, asked.deliverWithinSec,
+      JSON.stringify(estimate ?? null), await sha256Hex(token), now, now + P.DECIDE_SEC * 1000);
+    const p = this.sql.exec('SELECT * FROM proposals WHERE id = ?', id).one() as Json;
+    const ours = this.ourDeliverSec(this.pricing());
+    this.notify(`price proposal: ${P.tokens(asked.price)} for ${P.tokens(listPrice)}`,
+      P.emailText(p, ours, `${base}/p/${token}`, statusUrl));
+    return answer(503, 'the proposal waits for the operator; ask again once it is accepted', P.publicView(p), true);
+  }
+
+  private decide(id: string, decision: 'accept' | 'refuse', by: string): { status: number; error?: string; view?: Json } {
+    const p = this.sql.exec('SELECT * FROM proposals WHERE id = ?', id).toArray()[0] as Json | undefined;
+    if (!p) return { status: 404, error: 'unknown proposal' };
+    const state = P.stateOf(p);
+    if (state !== 'pending') return { status: 409, error: `the proposal is ${state}` };
+    const now = Date.now();
+    const next = decision === 'accept' ? 'accepted' : 'refused';
+    this.sql.exec('UPDATE proposals SET state = ?, decided_ms = ?, expires_ms = ?, token_hash = NULL WHERE id = ?',
+      next, now, decision === 'accept' ? now + P.ACCEPTED_SEC * 1000 : p.expires_ms, id);
+    console.log(`proposal ${id} ${next} (${by})`);
+    return { status: 200, view: P.publicView(this.sql.exec('SELECT * FROM proposals WHERE id = ?', id).one() as Json) };
+  }
+
+  private proposalsOf(orderSha256: string): Response {
+    const rows = this.sql.exec('SELECT * FROM proposals WHERE order_sha256 = ? ORDER BY created_ms DESC LIMIT 20', orderSha256).toArray();
+    return json({ proposals: rows.map((r) => P.publicView(r)) });
+  }
+
+  private async proposalLink(token: string, req: Request): Promise<Response> {
+    const p = this.sql.exec('SELECT * FROM proposals WHERE token_hash = ?', await sha256Hex(token)).toArray()[0] as Json | undefined;
+    if (!p || P.stateOf(p) !== 'pending') {
+      return P.page('This link is no longer valid', '<p>The proposal was already decided, or the day to decide it has passed. <code>roaas ops proposals</code> lists them.</p>', 410);
+    }
+    if (req.method === 'GET') return P.decisionPage(p, this.ourDeliverSec(this.pricing()));
+    if (req.method !== 'POST') return P.page('Not allowed', '<p>Use the buttons on the page.</p>', 405);
+    const form = await req.formData().catch(() => null);
+    const decision = form?.get('decision');
+    if (decision !== 'accept' && decision !== 'refuse') return P.page('No decision', '<p>Use the buttons on the page.</p>', 400);
+    const d = this.decide(p.id, decision, 'email link');
+    if (d.error) return P.page('Not decided', `<p>${d.error}</p>`, d.status);
+    return decision === 'accept'
+      ? P.page('Accepted', `<p>The buyer can now ask for the quote again and gets an offer at ${P.tokens(p.offer_price)}, until ${d.view!.expiresAt}. You will get an email when it is funded.</p>`)
+      : P.page('Refused', '<p>The buyer sees the proposal as refused. Nothing was paid.</p>');
   }
 
   private async start(req: Request, origin: string): Promise<Response> {
@@ -262,9 +362,10 @@ export class Lab extends DurableObject<Env> {
     this.sql.exec('INSERT INTO jobs (id, commitment_id, quote_id, buyer, scope, state, detail, created_ms, updated_ms, deliver_by_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       id, cid, q.id, buyer, q.scope, 'started', '', now, now, deliverBy);
     this.sql.exec('INSERT INTO events (job_id, ts, state, detail) VALUES (?, ?, ?, ?)', id, now, 'started', cid);
+    if (q.proposal_id) this.sql.exec("UPDATE proposals SET state = 'used' WHERE id = ?", q.proposal_id);
     const j = this.job(id)!;
     if (this.releasing()) this.agent()?.send(JSON.stringify(this.jobMessage(j, origin)));
-    this.notify(`job ${id} funded`, `A Crow deal is funded and waits for the operator.\nJob ${id}\nCommitment ${cid}\nDeliver before ${new Date(Number(j.deliver_by_ms)).toISOString()}`);
+    this.notify(`job ${id} funded`, `A Crow deal is funded and waits for the operator.\nJob ${id}\nCommitment ${cid}\nPrice ${P.tokens(String(q.price))}${q.proposal_id ? ` (proposal ${q.proposal_id})` : ''}\nDeliver before ${new Date(Number(j.deliver_by_ms)).toISOString()}`);
     return json({ jobId: id });
   }
 
