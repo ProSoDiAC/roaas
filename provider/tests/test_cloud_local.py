@@ -304,6 +304,22 @@ def test_the_operator_can_refuse_from_the_lab_pc(cloud, agent):
     assert r.returncode == 0 and f"{pid}  refused   1 tUSDC for 22 tUSDC" in r.stdout, r.stdout
 
 
+def test_the_agent_window_shows_each_order_check(cloud, agent):
+    a, lines = agent
+    scope = proposal_scope("window", "55" * 16)
+    assert call(cloud, "POST", "/api/crow/quote", {"scope": scope})[0] == 200
+    assert any("order check" in l and "proposal-window, joint_waypoints, 2 waypoints, speed 50%: OK" in l for l in lines), lines[-5:]
+
+
+def test_test_email_says_why_nothing_was_sent(cloud, agent):
+    code, body = lab_call(cloud, "POST", "/api/lab/test-email", {})
+    assert code == 502 and json.loads(body)["answer"] == "RESEND_API_KEY is not set", body
+    assert call(cloud, "POST", "/api/lab/test-email", {}, key=None)[0] == 401
+    r = subprocess.run([sys.executable, "-m", "roaas.cli", "ops", "test-email", "--cloud", cloud], capture_output=True,
+                       text=True, timeout=60, env=dict(os.environ, ROAAS_LAB_TOKEN=LAB_TOKEN, PYTHONPATH=str(REPO / "provider")))
+    assert r.returncode != 0 and "email NOT sent" in r.stderr and "RESEND_API_KEY is not set" in r.stderr, r.stderr
+
+
 def test_a_shorter_window_also_waits_for_the_operator(cloud, agent):
     scope = proposal_scope("short", "44" * 16)
     code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope, "options": {"deliverWithinSec": 3 * 3600}})

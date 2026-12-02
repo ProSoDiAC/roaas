@@ -354,6 +354,15 @@ def cmd_ops(a):
             print(f"{p['id']}  {p['state']:<9} {_tokens(p['offerPrice'])} for {_tokens(p['listPrice'])}, "
                   f"deliver within {p['deliverWithinSec'] / 3600:g} h, until {p['expiresAt'][:16]}Z  "
                   f"order {p['orderSha256'][:12]}…")
+    elif a.action == "test-email":
+        req = urllib.request.Request(base + "/api/lab/test-email", method="POST", data=b"{}",
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                                              "User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                print("email sent:", json.loads(r.read()))
+        except urllib.error.HTTPError as e:
+            sys.exit(f"[ops] email NOT sent: {e.read()[:500].decode(errors='replace')}")
     elif a.action in ("accept", "refuse"):
         if not a.job:
             sys.exit(f"[ops] {a.action} needs a proposal id (see `roaas ops proposals`)")
@@ -455,7 +464,7 @@ def main(argv=None):
     p.set_defaults(func=cmd_policy)
     p = sub.add_parser("ops")
     p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline",
-                                      "proposals", "accept", "refuse"])
+                                      "proposals", "accept", "refuse", "test-email"])
     p.add_argument("job", nargs="?", help="a job id (retry, decline) or a proposal id (accept, refuse)")
     p.add_argument("--cloud", required=True)
     p.add_argument("--reason", help="for decline: why (sent to the operator's email log)")

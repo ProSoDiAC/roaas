@@ -55,8 +55,10 @@ npx wrangler deploy                             # prints https://roaas.<your-sub
   2. In Resend, **API Keys > Create API Key**: permission **Sending access**. Copy the key (`re_…`); it is shown once.
   3. In the Cloudflare dashboard, **Workers & Pages > roaas > Settings > Variables and Secrets > Add**, type
      **Secret**: `RESEND_API_KEY` with the key, and `NOTIFY_TO` with the address. Save and deploy.
-  4. Check: with the lab agent on duty, stop it; the email `[ROaaS] lab agent disconnected` arrives within a
-     minute. Look in the junk folder the first time and mark it as not junk.
+  4. Check: `roaas ops test-email --cloud <cloud>` sends one email and prints Resend's answer (a wrong key, or an
+     address other than the Resend account's, shows there). Look in the junk folder the first time and mark it
+     as not junk. If Resend accepted it (`email sent`) but nothing arrives, the receiving mail server held it:
+     Resend's **Emails** page shows whether it was delivered or bounced.
 
 ## 2. Prices and the Crow files
 

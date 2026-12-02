@@ -385,8 +385,11 @@ class LabAgent:
 
     def _handle(self, m: dict) -> None:
         if m.get("type") == "validate":
-            r = self.validate(str(m.get("order_text", "")))
+            text = str(m.get("order_text", ""))
+            r = self.validate(text)
             self.send(dict(r, type="validate_result", id=m.get("id")))
+            self.log(f"[agent] order check (a quote or a public validation): {_order_line(text)}: "
+                     + ("OK" if r["ok"] else "refused: " + "; ".join(r["errors"])[:200]))
         elif m.get("type") == "policy":
             if self._accept_policy(m.get("signed"), "cloud"):
                 self.send({"type": "status", "status": self.status()})
@@ -397,3 +400,16 @@ class LabAgent:
             self.seen.add(job["id"])
             self.log(f"[agent] new job {job['id']} for commitment {job['commitment_id'][:18]}…")
             self.jobs.put(job)
+
+
+def _order_line(order_text: str) -> str:
+    """One line about an order for the agent's window: id, task, waypoints, speed."""
+    try:
+        o = json.loads(order_text)
+        params = o.get("params", o)
+        wps = params.get("waypoints")
+        return (f"{str(o.get('order_id', '?'))[:40]}, {o.get('task', 'joint_waypoints')}"
+                + (f", {len(wps)} waypoints" if isinstance(wps, list) else "")
+                + (f", speed {params['speed_factor']}%" if "speed_factor" in params else ""))
+    except Exception:
+        return "unreadable order"

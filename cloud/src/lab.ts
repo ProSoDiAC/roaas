@@ -122,17 +122,31 @@ export class Lab extends DurableObject<Env> {
     });
   }
 
-  private notify(subject: string, text: string) {
+  /** Emails the operator through Resend. Resolves to Resend's answer, so a caller can await it and see why it failed. */
+  private notify(subject: string, text: string): Promise<{ sent: boolean; status?: number; answer?: string }> {
     const { RESEND_API_KEY: key, NOTIFY_TO: to, NOTIFY_FROM: from } = this.env;
     if (!key || !to) {
-      console.log(`notify (no email configured): ${subject}`);
+      console.log(`notify (no email configured: ${!key ? 'RESEND_API_KEY' : 'NOTIFY_TO'} missing): ${subject}`);
       if (this.env.LOG_NOTIFY_BODY === '1') console.log(`notify body: ${text}`);   // local tests only: holds links
-      return;
+      return Promise.resolve({ sent: false, answer: `${!key ? 'RESEND_API_KEY' : 'NOTIFY_TO'} is not set` });
     }
-    this.ctx.waitUntil(fetch('https://api.resend.com/emails', {
+    const sent = fetch('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ from, to: [to], subject: `[ROaaS] ${subject}`, text }),
-    }).then((r) => { if (!r.ok) console.log(`notify failed: ${r.status}`); }, (e) => console.log(`notify failed: ${e}`)));
+    }).then(async (r) => {
+      const answer = (await r.text().catch(() => '')).slice(0, 300);
+      if (!r.ok) console.log(`notify failed: ${r.status} ${answer}`);
+      return { sent: r.ok, status: r.status, answer };
+    }, (e) => { console.log(`notify failed: ${e}`); return { sent: false, answer: String(e) }; });
+    this.ctx.waitUntil(sent);
+    return sent;
+  }
+
+  /** `roaas ops test-email`: one email now, and Resend's answer, so a wrong key or address shows at once. */
+  private async testEmail(): Promise<Response> {
+    const r = await this.notify('test email', 'This is a test from roaas ops test-email. Proposal and job emails come the same way.');
+    const to = this.env.NOTIFY_TO ?? '';
+    return json({ ...r, to: to.replace(/^(.).*(@.*)$/, '$1…$2'), from: this.env.NOTIFY_FROM }, r.sent ? 200 : 502);
   }
 
   /** Every operator must show the hold funded. From the first: the real delivery deadline, the buyer, and the terms,
@@ -209,6 +223,7 @@ export class Lab extends DurableObject<Env> {
       if (pr && req.method === 'GET') return this.proposalsOf(pr[1]!);
       pr = p.match(/^\/proposal-link\/([A-Za-z0-9_-]{43})$/);
       if (pr) return this.proposalLink(pr[1]!, req);
+      if (p === '/lab/test-email' && req.method === 'POST') return this.testEmail();
       if (p === '/lab/proposals' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM proposals ORDER BY created_ms DESC LIMIT 50').toArray().map((r) => P.publicView(r)));
       pr = p.match(/^\/lab\/proposals\/(p-[0-9a-f]{24})\/(accept|refuse)$/);
       if (pr && req.method === 'POST') { const d = this.decide(pr[1]!, pr[2] as 'accept' | 'refuse', 'roaas ops'); return json(d.error ? { error: d.error } : d.view, d.status); }
@@ -300,7 +315,7 @@ export class Lab extends DurableObject<Env> {
       JSON.stringify(estimate ?? null), await sha256Hex(token), now, now + P.DECIDE_SEC * 1000);
     const p = this.sql.exec('SELECT * FROM proposals WHERE id = ?', id).one() as Json;
     const ours = this.ourDeliverSec(this.pricing());
-    this.notify(`price proposal: ${P.tokens(asked.price)} for ${P.tokens(listPrice)}`,
+    await this.notify(`price proposal: ${P.tokens(asked.price)} for ${P.tokens(listPrice)}`,   // awaited: a person must get it
       P.emailText(p, ours, `${base}/p/${token}`, statusUrl));
     return answer(503, 'the proposal waits for the operator; ask again once it is accepted', P.publicView(p), true);
   }

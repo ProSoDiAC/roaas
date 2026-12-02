@@ -69,6 +69,7 @@ starts.
 | `roaas ops retry <job> --cloud <cloud>` | Sends a waiting, failed or declined job to the agent again (refused in the last 10 min before its deadline) |
 | `roaas ops decline <job> --cloud <cloud> --reason "…"` | Refuses a job without being at the robot |
 | `roaas ops proposals --cloud <cloud>` | The last 50 price proposals, with their states |
+| `roaas ops test-email --cloud <cloud>` | Sends one email now and prints Resend's answer: the quickest check of `RESEND_API_KEY` and `NOTIFY_TO` |
 | `roaas ops accept <proposal>` / `roaas ops refuse <proposal>` (with `--cloud <cloud>`) | Decides a price proposal, like the buttons behind the email's link |
 
 ## End of a session
@@ -119,6 +120,9 @@ The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1
   the only protection while someone is in the cell.
 
 ## Price proposals (D30)
+
+Every order check the cloud asks for (a quote, or a public validation) shows one line in the agent's window, such
+as `[agent] order check (a quote or a public validation): my-order-0001, joint_waypoints, 3 waypoints, speed 30%: OK`.
 
 A buyer may propose a price below the list price, or a shorter delivery window than ours (3 days). Neither is
 decided by a rule: **you decide**, and nothing is paid or run until you accept.
