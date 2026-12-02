@@ -52,28 +52,30 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 ## Next steps and who does them
 
 Prices (D25): 170 tUSDC + 10 per waypoint, so a 3-waypoint order costs 200. `crow/pricing.json` is in base units
-with 6 decimals (`"200000000"` = 200 tUSDC); after any change, rebuild `crow/` and redeploy (commands below).
+with 6 decimals (`"200000000"` = 200 tUSDC); a push to `main` rebuilds nothing by itself: run `offers build`
+(below), commit, push, and GitHub deploys.
 
-1. **Set-up of D29, step by step with the user's OK:**
-   - the user turns on two-factor authentication on GitHub and Cloudflare;
-   - the user creates a Cloudflare API token and adds `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as
-     GitHub secrets, in the browser;
-   - the agent creates the private repo `roaas-ops` (GitHub Free: the commit is the approval), puts the signing
-     key straight into its secret, and sets `ADMIN_TOKEN` in the Worker and the ops repo;
-   - merge D27, D28 and D29 into `main`: GitHub deploys;
-   - push `policies/dobot_cr3a.json` to `roaas-ops`: its workflow publishes policy v1;
-   - the user copies `admin-policy.pub` to the mini PC;
-   - delete `~/dev/roaas/secrets/admin-policy.pem*` (never used) and run `wrangler logout` on the Mac.
-2. **Agent:** renders of the new site (robot cards → detail screen), several variants for the user to choose
-   (see the memory note: always renders first for anything visual).
-3. **The user:** send Rafa `crow/seller.json` and `crow/template.json`, plus over a private channel (encrypted
-   if Rafa provides a public key) `ADAPTER_KEY` and the quote credentials (`secrets/quote-credentials.json`).
-   See `docs/setup/cloudflare.md`. Ask about a first testnet deal with the rehearsal terms
-   (`crow/rehearsal/`) and the fake robot.
-4. **Agent:** refine `RECORDING_OVERHEAD_S` from the pilot's telemetry split by robot mode, once the user copies
-   it from the mini PC.
-5. **The user + Rafa:** phase 8, one real ROaaS job on the CR3A, user at the arm.
-6. Keep the fork in step after each push: `gh repo sync ProSoDiAC/roaas --source matteopiccadaci/roaas`.
+**D29 is in place (2026-12-02):**
+- GitHub deploys the Worker (`.github/workflows/deploy.yml`);
+- the private repo `matteopiccadaci/roaas-ops` signs and publishes policies; policy **v1** is live (Crow's buyer
+  agent, 75%, 10 runs a day, 10 s warning);
+- the Worker has `ADMIN_TOKEN`; `wrangler` is logged out on the user's Mac.
+
+1. **The user:** send Rafa, over a private channel (`docs/setup/cloudflare.md`):
+   - `crow/seller.json` and `crow/template.json`;
+   - `ADAPTER_KEY` (his adapter's `ROAAS_JOB_API_KEY`);
+   - both quote credentials (his adapter's `ROAAS_QUOTE_CREDENTIALS`), and the `rafa` one for Crow's buyer agent
+     (`CROW_QUOTE_CREDENTIAL`).
+
+   Then agree a first ROaaS testnet deal, with the rehearsal terms and the fake robot first.
+2. **Agent:** renders of the new site (robot cards → detail screen), several variants for the user to choose.
+3. **The user, at the mini PC, when switching to automatic mode:**
+   - `git -C C:\roaas pull` and `pip install -e ".[agent,test]"`;
+   - `C:\roaas\admin-policy.pub`, with the line from `roaas-ops/admin-policy.pub`;
+   - the agent with `--approval auto --policy-key C:\roaas\admin-policy.pub` (`docs/OPERATOR.md`).
+4. **Agent:** refine `RECORDING_OVERHEAD_S` from the pilot's telemetry once the user copies it to the Mac.
+5. **The user + Rafa:** phase 8, one real ROaaS job on the CR3A, user watching at the arm.
+6. After each push, keep the fork in step: `gh repo sync ProSoDiAC/roaas --source matteopiccadaci/roaas`.
 
 ## Working here
 
