@@ -23,10 +23,11 @@ import time
 from pathlib import Path
 
 CROW, REPO, WORK = (Path(a).resolve() for a in sys.argv[1:4])
-PY = Path(sys.argv[4])                                  # the interpreter as given (a venv's python is a symlink)
+PY = Path(os.path.abspath(sys.argv[4]))                 # absolute, but not resolved: a venv's python is a symlink
 WORK.mkdir(parents=True, exist_ok=True)
 KIT = REPO / "kits" / "dobot_kit"
 ADAPTER_KEY, LAB_TOKEN = "sim-adapter-key-123", "sim-lab-token-456"
+QUOTE_CREDENTIAL = "sim-buyer-credential-789"
 OPS = "http://127.0.0.1:8787,http://127.0.0.1:8788"
 PRICING = {"token": "tUSD", "deliver_within_sec": 86400,
            "joint_waypoints": {"formula": "base + per_waypoint x waypoints", "base": "20000000", "per_waypoint": "1000000"},
@@ -111,9 +112,22 @@ try:
     print("[e2e] lab agent connected")
 
     start("adapter", ["node", str(CROW / "examples" / "seller-adapter.ts"), str(WORK / "seller" / "seller.json"), "--sim"],
-          WORK, {"ROAAS_JOB_API_KEY": ADAPTER_KEY})
+          WORK, {"ROAAS_JOB_API_KEY": ADAPTER_KEY, "ROAAS_QUOTE_CREDENTIALS": "sim-other-buyer," + QUOTE_CREDENTIAL})
     wait_log("adapter", r"serves POST", 180)
     print("[e2e] Crow seller adapter up (:8791)")
+    import urllib.error
+    import urllib.request
+    for cred in (None, "wrong-credential"):                       # D27: no quote without one of our credentials
+        req = urllib.request.Request("http://127.0.0.1:8791/quote", data=b"{}", method="POST",
+                                     headers={"content-type": "application/json",
+                                              **({"authorization": f"Bearer {cred}"} if cred else {})})
+        try:
+            urllib.request.urlopen(req, timeout=20)
+            raise SystemExit(f"quote served without a valid credential ({cred})")
+        except urllib.error.HTTPError as e:
+            if e.code != 401:
+                raise SystemExit(f"quote without a valid credential answered {e.code}, not 401")
+    print("[e2e] quotes without a valid credential: 401")
 
     order = subprocess.run([str(PY), "-c", "from roaas.core.tasks import encode_task; import sys; sys.stdout.write("
                             "encode_task('dobot_cr3a','joint_waypoints','sim-deal-001','5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a',"
@@ -123,7 +137,7 @@ try:
     (WORK / "order.json").write_text(order)
     scope = json.loads(subprocess.run([str(PY), "-m", "roaas.cli", "scope", str(WORK / "order.json")],
                                       capture_output=True, text=True, env={**os.environ, **env_py}).stdout)
-    buyer_env = {"HOLDBACK_OPERATORS": OPS}
+    buyer_env = {"HOLDBACK_OPERATORS": OPS, "CROW_QUOTE_CREDENTIAL": QUOTE_CREDENTIAL}   # D27: quotes need a credential
     r = subprocess.run(["node", str(CROW / "examples" / "buy-with-signer.ts"), "http://127.0.0.1:8791/quote",
                         str(WORK / "buyer-keys"), json.dumps(scope), "100000000", "http://127.0.0.1:8791/defaults"],
                        cwd=WORK, capture_output=True, text=True, env={**os.environ, **buyer_env}, timeout=300)

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import USER_AGENT, __version__
-from ..core.approval import OnSiteJobConsole, is_local_host
+from ..core.approval import Automatic, OnHold, OnSiteJobConsole, is_local_host
 from ..core.model import Cancelled, Deal, Declined, NotReady
 from ..core.packaging import build_delivery
 from ..core.tasks import TaskError, parse_task
@@ -88,7 +88,8 @@ class LabAgent:
     def __init__(self, *, cloud: str, token: str, robot_info: dict, host: str, approval, signer, out_dir: Path,
                  robot_id: str = "dobot_cr3a", dashboard_port: int = 29999, feedback_port: int = 30004,
                  on_duty: bool = True, log: Callable[[str], None] = print,
-                 fetch_terms: Optional[Callable[[dict], dict]] = None):
+                 fetch_terms: Optional[Callable[[dict], dict]] = None,
+                 operator_state: Optional[Callable[[], dict]] = None):
         self.cloud = cloud.rstrip("/")
         self.ws_url = self.cloud.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/api/lab/ws"
         self.token, self.robot_info, self.host = token, robot_info, host
@@ -101,9 +102,11 @@ class LabAgent:
         self.busy = False
         self.current: Optional[str] = None      # the job being handled; the cloud fails a 'running' job that is not this
         self.fetch_terms = fetch_terms or crow_terms_fetcher()
+        self.operator_state = operator_state or self._cloud_status
         self.robot_lock = threading.Lock()      # one dashboard user at a time: probe or job
         self.stop = threading.Event()
         self._ws = None
+        self._said_hello = False
         self._send_lock = threading.Lock()
 
     # ------------------------------------------------------------------ messages
@@ -143,10 +146,29 @@ class LabAgent:
         errors = pub.errors + [e for e in lab.errors if e not in pub.errors]
         if errors:
             return {"ok": False, "errors": errors, "warnings": warnings + pub.warnings}
+        if isinstance(self.approval, Automatic) and self.approval.speed_error(task):
+            return {"ok": False, "errors": [self.approval.speed_error(task)], "warnings": warnings + pub.warnings}
         est = self.adapter.estimate(task, self.robot_info)
         return {"ok": True, "errors": [], "warnings": warnings + pub.warnings,
                 "estimate": {"motion_s": est.motion_s, "motion_upper_s": est.motion_upper_s,
                              "recording_upper_s": est.recording_upper_s, "segments": est.segments}}
+
+    def _cloud_status(self) -> dict:
+        req = urllib.request.Request(self.cloud + "/api/status", headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read())
+
+    def _hold_reason(self) -> str:
+        """Why the operator's switches stop a job now ('' when on duty and not paused). Unreadable means stop."""
+        try:
+            st = self.operator_state()
+        except Exception as e:  # noqa: BLE001
+            return f"the operator's state is unreadable ({e})"
+        if not st.get("on_duty"):
+            return "the operator is off duty"
+        if st.get("paused"):
+            return "the operator paused the lab"
+        return ""
 
     # ------------------------------------------------------------------ HTTPS uploads
     def put(self, path: str, data: bytes, content_type: str) -> dict:
@@ -195,6 +217,17 @@ class LabAgent:
         if wants != simulator:
             return self.event(jid, "declined", "rehearsal terms (simulator only) but this agent drives the real robot"
                               if wants else "production terms (real robot only) but this agent drives the simulator")
+        auto = self.approval if isinstance(self.approval, Automatic) else None
+        if auto:
+            b = t.get("buyer")
+            buyer = b if isinstance(b, str) else (b or {}).get("address", "")       # from Crow's terms, not the cloud
+            refused = auto.refuse(task, buyer)
+            if refused:
+                return self.event(jid, *refused)
+            hold = self._hold_reason()
+            if hold:
+                self.seen.discard(jid)                    # sent again when the operator opens or resumes
+                return self.event(jid, "awaiting_approval", f"on hold: {hold}; it starts when the operator resumes")
 
         upper_s = v["estimate"]["recording_upper_s"]
         left_s = job["deliver_by_ms"] / 1000 - time.time()
@@ -212,6 +245,11 @@ class LabAgent:
             left = job["deliver_by_ms"] / 1000 - time.time()
             if left < upper_s + DEADLINE_MARGIN_S:
                 raise TooLate(f"approved with {left:.0f} s left before the delivery deadline: too late to run")
+            if auto:
+                hold = self._hold_reason()                # checked again after the warning: a pause wins
+                if hold:
+                    raise OnHold(hold)
+                auto.record_run()
             self.event(jid, "running")
 
         approval = ApprovalWithHook(policy, approved)
@@ -225,6 +263,9 @@ class LabAgent:
             return self.event(jid, "failed", f"robot not ready: {e}")
         except TooLate as e:
             return self.event(jid, "failed", f"{e}; nothing moved")
+        except OnHold as e:
+            self.seen.discard(jid)
+            return self.event(jid, "awaiting_approval", f"on hold: {e}; nothing moved; it starts when the operator resumes")
         except Declined as e:
             return self.event(jid, "declined", str(e))
         except Cancelled:
@@ -290,7 +331,9 @@ class LabAgent:
                              open_timeout=10, max_size=2 ** 20) as ws:
                     self._ws, backoff = ws, 1
                     self.log(f"[agent] connected to {self.ws_url}")
-                    self.send({"type": "hello", "status": self.status()})
+                    # `fresh` only on this process's first connection: a reconnect must not undo `roaas ops close`
+                    self.send({"type": "hello", "status": self.status(), "fresh": not self._said_hello})
+                    self._said_hello = True
                     while not self.stop.is_set():
                         try:
                             raw = ws.recv(timeout=1)

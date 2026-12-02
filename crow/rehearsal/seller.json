@@ -34,6 +34,10 @@
       "windowSec": 60
     }
   },
+  "quoteAuth": {
+    "kind": "bearer",
+    "env": "ROAAS_QUOTE_CREDENTIALS"
+  },
   "signingKey": "standing",
   "timing": {
     "offerExpiresInSec": 3600,

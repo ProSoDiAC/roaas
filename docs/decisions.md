@@ -281,4 +281,58 @@ covers them.
   the operator time to reach the arm; to revisit with the approval policy.
 - **Price:** 200 tUSDC, as D25.
 
+## 2026-12-02
+
+**D27. Automatic runs on the real arm, without ENABLE, with access by credentials.** The user, who wrote the
+project brief, revised its rule that every real job needs the operator's confirmation (D5). The on-site
+`ENABLE <code>` stays available and is still the default (`--approval on-site`); automatic mode is chosen when
+the agent starts: `roaas agent --live --approval auto --auto-buyers <file>`.
+
+**Who can order.** Two independent gates:
+
+- **Quote credentials.** Crow's seller adapter serves a quote only to a buyer that sends one of our credentials
+  (`quoteAuth`, bearer). The adapter's host sets `ROAAS_QUOTE_CREDENTIALS` to all of them, comma-separated;
+  each buyer gets only its own and sends it as `CROW_QUOTE_CREDENTIAL`. There are two to start, one for
+  Crow's buyer (Rafa) and one for the lab's future site; they are in `secrets/quote-credentials.json`, never in
+  the repository. Without a credential, or with a wrong one, the adapter answers 401: verified on Crow's
+  simulator, where a deal with the right credential ends Released.
+- **The lab's own list of buyers.** The agent reads the buyer from the deal's terms on Crow (not from our
+  cloud) and runs automatically only for an address listed in a file kept on the lab PC (`--auto-buyers`). Any
+  other buyer is declined before anything moves. If a credential leaks, or the adapter is misconfigured, a
+  stranger still cannot run the arm.
+
+**Limits of an automatic run** (the user's parameters):
+
+| Limit | Value | Enforced |
+|---|---|---|
+| Highest `speed_factor` | 75% | At quote time (refused, never clamped) and again before the run |
+| Runs per day | 10 | Counted on the lab PC (`<out>/auto-runs.json`); beyond, the job fails and can be retried the next day |
+| Hours | none | The operator's switches decide |
+| Warning before the arm is enabled | 10 s | Shown on the lab PC, with the program |
+
+Everything else stays as before: lab limits, deadline checks, terms that must match the robot, the deal's checks
+before upload, one run at a time.
+
+**The operator's switches now stop jobs, not only quotes.**
+
+- **Pause:** while the lab is paused (`roaas ops pause`) or off duty (`roaas ops close`), the cloud keeps funded
+  jobs waiting and sends them on `resume` or `open`.
+- **Before the run:** the agent checks the switches before the warning and again after it, so a pause typed
+  during the warning still wins. Nothing has started at that point.
+- **Reconnects:** a reconnecting agent no longer resets the on-duty switch; only a newly started agent sets it.
+- **Rule:** before anyone enters the cell, `roaas ops pause`.
+
+**Notifications.** The Worker can email when a job is funded, starts, is delivered, fails, or the agent
+disconnects. It needs a Resend key, `RESEND_API_KEY`, and the address, `NOTIFY_TO`, both set as Worker
+secrets (the repository is public). They are not set yet.
+
+**Still missing, and the user's responsibility:**
+
+- the camera, so nothing yet detects a person in the cell;
+- the university safety office's approval for unattended operation and outside buyers (D2).
+
+Until both are in place, the pause switch is the only protection while someone is in the cell. The CR3A's
+collision detection is a last resort, not a safeguard. The first real ROaaS job (phase 8) runs in automatic mode
+with the user watching at the arm.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

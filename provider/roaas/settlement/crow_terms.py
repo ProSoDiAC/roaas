@@ -37,6 +37,9 @@ TIMING = {"offerExpiresInSec": 3600, "fundWithinSec": 7200, "deliverWithinSec": 
           "judgeWithinSec": 600, "fallbackWithinSec": 600, "appealWindowSec": 0, "appealDecideSec": 600}
 MIN_DELIVER_WITHIN_SEC = 7201          # the operators refuse 7200 or less (fundBy < deliverBy), D18
 JOB_API_KEY_ENV, JOB_API_KEY_HEADER = "ROAAS_JOB_API_KEY", "X-ROaaS-Key"
+# Crow's adapter serves a quote only to a buyer that sends one of these credentials (Authorization: Bearer), one per
+# buyer, comma-separated in this variable on the adapter's host (decision D27: access by credentials).
+QUOTE_CREDENTIALS_ENV = "ROAAS_QUOTE_CREDENTIALS"
 
 
 def _obj(name: str, node: dict) -> dict:
@@ -144,7 +147,7 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
 
 
 def adapter_config(job_api_base: str, payout_address: str = "", timing: Optional[dict] = None,
-                   quote_requests_per_minute: int = 30) -> Dict[str, Any]:
+                   quote_requests_per_minute: int = 30, quote_auth: bool = True) -> Dict[str, Any]:
     t = dict(TIMING, **(timing or {}))
     if t["deliverWithinSec"] < MIN_DELIVER_WITHIN_SEC:
         raise ValueError(f"deliverWithinSec must be at least {MIN_DELIVER_WITHIN_SEC} (operators refuse 7200 or less)")
@@ -156,6 +159,7 @@ def adapter_config(job_api_base: str, payout_address: str = "", timing: Optional
                       "quote": f"{base}api/crow/quote", "start": f"{base}api/crow/jobs",
                       "result": f"{base}api/crow/jobs/{{jobId}}/result"},
         "quoteRateLimit": {"overall": {"requests": quote_requests_per_minute, "windowSec": 60}},
+        **({"quoteAuth": {"kind": "bearer", "env": QUOTE_CREDENTIALS_ENV}} if quote_auth else {}),
         "signingKey": "standing",
         # left out until a real address is set: payments then go to the signing key's own address
         **({"payoutAddress": payout_address} if re.fullmatch(r"0x[0-9a-fA-F]{40}", payout_address or "") else {}),

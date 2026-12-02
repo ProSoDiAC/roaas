@@ -1,6 +1,10 @@
 # Operator guide (lab mini PC)
 
-This guide is for the person at the robot. In the current phase, every job waits for you at the robot.
+This guide is for the person at the robot. There are two ways to run (D27):
+
+- **on site** (default): every job waits for you to type `ENABLE <code>` at the robot;
+- **automatic** (`--approval auto`): jobs from listed buyers start by themselves, while you are on duty and have
+  not paused. See "Automatic mode" below.
 
 `ROAAS_LAB_TOKEN` must be set in the PowerShell window (`$env:ROAAS_LAB_TOKEN = "…"`). Replace
 `<cloud>` below with `https://roaas.<subdomain>.workers.dev`.
@@ -83,3 +87,28 @@ Run `roaas ops close`, then Ctrl+C in window 1. With the agent stopped, Crow quo
   automatically. There is no penalty beyond not being paid.
 - **Emergency.** The emergency stop always comes first. The software leaves the robot disabled at the end of
   every run and on every error.
+
+## Automatic mode (D27)
+
+Start the agent with the automatic options instead of the command in "Start of a session". The buyers' file is
+kept on the lab PC only, one address per line (`#` starts a comment):
+
+```powershell
+roaas agent --cloud <cloud> --robot-info C:\dobot_kit\robot_info_cr3a.json --host 192.168.5.1 --live `
+    --approval auto --auto-buyers C:\roaas\auto_buyers.txt --keys-dir C:\dobot_kit\keys --out C:\roaas\episodes
+```
+
+The agent prints the limits it applies: speed up to 75%, at most 10 runs a day, a 10 s warning. Options
+`--auto-max-speed`, `--auto-jobs-per-day` and `--auto-warning-s` change them.
+
+- **Before anyone enters the cell: `roaas ops pause`.** While paused or off duty, funded jobs wait in the cloud;
+  `roaas ops resume` (or `open`) sends them.
+- **Each run shows a warning** with the program, 10 s before the arm is enabled. A pause typed during the warning
+  still stops it, and nothing will have moved. The emergency stop always works.
+- **A job is declined, never run,** if its buyer is not in the file, or if its speed is above the limit. Above
+  the daily limit it fails and can be retried the next day with `roaas ops retry`.
+- **Ctrl+C in the agent window stops the agent, not the switches.** When it starts again, jobs that never reached
+  the robot are sent again and may start. Pause first if you do not want that.
+- **Still missing (D27):** the camera and the university safety office's approval. Until then the pause switch is
+  the only protection while someone is in the cell.
+

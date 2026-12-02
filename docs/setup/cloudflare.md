@@ -50,7 +50,10 @@ PYTHONPATH=provider python3 -m roaas.cli offers build --fingerprint 0e811c503e02
 cd cloud && npx wrangler deploy                 # the Worker serves crow/pricing.json and crow/offers.json
 ```
 
-Send Rafa `crow/seller.json` and `crow/template.json`, plus `ADAPTER_KEY` separately.
+Send Rafa `crow/seller.json` and `crow/template.json`, plus, over a private channel, `ADAPTER_KEY` and the
+quote credentials (`secrets/quote-credentials.json`). His adapter needs `ROAAS_JOB_API_KEY` = `ADAPTER_KEY`
+and `ROAAS_QUOTE_CREDENTIALS` = both credentials, comma-separated. Crow's buyer agent needs only its own
+credential, as `CROW_QUOTE_CREDENTIAL` (D27).
 
 ## 3. The lab agent (mini PC, Windows)
 

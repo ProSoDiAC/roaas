@@ -155,9 +155,13 @@ export class Lab extends DurableObject<Env> {
              state: j.state, deliver_by_ms: j.deliver_by_ms, telemetry_url: `${this.env.PUBLIC_BASE || origin}/t/${j.id}.enc` } };
   }
 
+  /** Jobs reach the lab only while the operator is on duty and has not paused it (D27): in automatic mode the
+   *  pause is what keeps the arm still while someone is in the cell. Waiting jobs are sent on open and resume. */
+  private releasing(): boolean { return this.kvGet('on_duty') === '1' && this.kvGet('paused') !== '1'; }
+
   private pushPending(origin: string) {
     const ws = this.agent();
-    if (!ws) return;
+    if (!ws || !this.releasing()) return;
     const rows = this.sql.exec(`SELECT * FROM jobs WHERE state IN (${RESEND.map(() => '?').join(',')}) AND deliver_by_ms > ?
       ORDER BY created_ms`, ...RESEND, Date.now()).toArray();
     for (const j of rows) ws.send(JSON.stringify(this.jobMessage(j as Json, origin)));
@@ -257,8 +261,8 @@ export class Lab extends DurableObject<Env> {
       id, cid, q.id, buyer, q.scope, 'started', '', now, now, deliverBy);
     this.sql.exec('INSERT INTO events (job_id, ts, state, detail) VALUES (?, ?, ?, ?)', id, now, 'started', cid);
     const j = this.job(id)!;
-    this.agent()?.send(JSON.stringify(this.jobMessage(j, origin)));
-    this.notify(`job ${id} funded: approval needed`, `A Crow deal is funded and waits for the operator.\nJob ${id}\nCommitment ${cid}\nDeliver before ${new Date(Number(j.deliver_by_ms)).toISOString()}`);
+    if (this.releasing()) this.agent()?.send(JSON.stringify(this.jobMessage(j, origin)));
+    this.notify(`job ${id} funded`, `A Crow deal is funded and waits for the operator.\nJob ${id}\nCommitment ${cid}\nDeliver before ${new Date(Number(j.deliver_by_ms)).toISOString()}`);
     return json({ jobId: id });
   }
 
@@ -302,6 +306,7 @@ export class Lab extends DurableObject<Env> {
     if (problems.length) return json({ error: 'episode refused', problems }, 422);
     this.putFile(`e/${id}.json`, new TextEncoder().encode(text).buffer as ArrayBuffer);
     this.setState(id, 'packaged', `${text.length} bytes`);
+    this.notify(`job ${id} delivered`, `The delivery (${text.length} bytes) is ready for Crow's seller adapter.`);
     return json({ ok: true });
   }
 
@@ -309,6 +314,7 @@ export class Lab extends DurableObject<Env> {
   private operator(action: string): Response {
     if (action === 'open' || action === 'close') this.kvSet('on_duty', action === 'open' ? '1' : '0');
     else this.kvSet('paused', action === 'pause' ? '1' : '0');
+    if (action === 'open' || action === 'resume') this.pushPending(this.kvGet('origin') ?? '');
     return json(this.status());
   }
 
@@ -351,7 +357,8 @@ export class Lab extends DurableObject<Env> {
       this.kvSet('status', JSON.stringify(m.status ?? {}));
       this.kvSet('status_ms', String(Date.now()));
       if (m.type === 'hello') {
-        this.kvSet('on_duty', m.status?.on_duty === false ? '0' : '1');
+        // The agent's on-duty flag counts only when it starts (`fresh`); a reconnect keeps the operator's open/close.
+        if (m.fresh !== false) this.kvSet('on_duty', m.status?.on_duty === false ? '0' : '1');
         const current = typeof m.status?.job_id === 'string' ? m.status.job_id : null;
         for (const r of this.sql.exec(`SELECT id FROM jobs WHERE state = 'running'`).toArray()) {
           if (r.id === current) continue;                // the same agent, reconnected mid-run: the job goes on
@@ -368,6 +375,7 @@ export class Lab extends DurableObject<Env> {
       if (!j || j.state === 'packaged' || j.state === 'delivered') return;
       this.setState(m.job_id, m.state, String(m.detail ?? '').slice(0, 500));
       if (m.state === 'failed' || m.state === 'declined') this.notify(`job ${m.job_id} ${m.state}`, String(m.detail ?? ''));
+      if (m.state === 'running') this.notify(`job ${m.job_id} running`, 'The robot is running this job now.');
     }
   }
 

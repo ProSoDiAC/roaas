@@ -50,6 +50,10 @@ def test_adapter_config_guards_the_delivery_window():
     assert cfg["timing"]["deliverWithinSec"] > 7200 and cfg["scope"] == ct.SCOPE_RULES
     with pytest.raises(ValueError):
         ct.adapter_config("https://x.app", timing={"deliverWithinSec": 7200})
+    # D27: quotes only for buyers with a credential, read by Crow's adapter from its own variable
+    assert cfg["quoteAuth"] == {"kind": "bearer", "env": "ROAAS_QUOTE_CREDENTIALS"}
+    assert cfg["quoteAuth"]["env"] != cfg["sellerApi"]["auth"]["env"]          # Crow refuses one variable named twice
+    assert "quoteAuth" not in ct.adapter_config("https://x.app", quote_auth=False)
 
 
 def test_scope_for_orders():

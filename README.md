@@ -31,6 +31,8 @@ plug in later as adapters, without changing the core.
 ## Safety rules
 
 - A real robot moves only within the limits it publishes; out-of-limits jobs are rejected, never clamped.
-- In the current phase every job needs an operator on site who types `ENABLE` at the lab PC.
+- Approval (D27): either the operator types `ENABLE <code>` at the lab PC for each job, or automatic mode,
+  limited to buyers holding a credential and listed by the lab, at most 75% speed and 10 runs a day, and stopped
+  by the operator's pause switch.
 - Rate limits, a maximum queue length, and a pause switch for the operator.
 - Jobs are offered only while the robot is online and ready.

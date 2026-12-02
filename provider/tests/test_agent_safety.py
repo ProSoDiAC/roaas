@@ -39,18 +39,21 @@ class Recorder:
         return self.answer
 
 
-def make_agent(fake_robot, robot_info, signer, out, *, rehearsal=True, fp=None, policy=None, terms=None):
+def make_agent(fake_robot, robot_info, signer, out, *, rehearsal=True, fp=None, policy=None, terms=None,
+               buyer=None, operator_state=None):
     fp = fp or CR3A_fp(signer)
     sent, uploads = [], []
 
     def fetch(job):
         if isinstance(terms, Exception):
             raise terms
-        return terms if terms is not None else ct.terms_for(ct.template(CR3A, fp, rehearsal=rehearsal), job["scope"])
+        t = terms if terms is not None else ct.terms_for(ct.template(CR3A, fp, rehearsal=rehearsal), job["scope"])
+        return dict(t, buyer=buyer) if buyer else t
 
     a = LabAgent(cloud="http://127.0.0.1:9", token="t", robot_info=robot_info, host="127.0.0.1",
                  approval=policy or approval.SimulatorOnly(), signer=signer, out_dir=out, log=lambda s: None,
-                 fetch_terms=fetch, **fake_robot.ports)
+                 fetch_terms=fetch, operator_state=operator_state or (lambda: {"on_duty": True, "paused": False}),
+                 **fake_robot.ports)
     a.send = sent.append
     a.put = lambda path, data, ctype: uploads.append((path, len(data))) or {"ok": True}
     return a, sent, uploads
@@ -199,3 +202,98 @@ def test_every_http_request_names_roaas():
         src = (REPO / "provider" / f).read_text()
         assert src.count("urllib.request.Request(") == src.count('"User-Agent": USER_AGENT'), f
     assert roaas.USER_AGENT.startswith("roaas/") and "Python-urllib" not in roaas.USER_AGENT
+
+
+# ------------------------------------------------------------------------------------------------ automatic mode (D27)
+BUYER = "0x" + "ab" * 20
+ORDER_75 = encode_task("dobot_cr3a", "joint_waypoints", "agent-auto-001", "1a2b3c4d5e6f708192a3b4c5d6e7f801",
+                       {"speed_factor": 75, "waypoints": [[4, -4, 8, 8, -8, 16]]}, issued_at_utc="2026-12-02T00:00:00Z")
+
+
+def auto(tmp_path, **kw):
+    return approval.Automatic(buyers=kw.pop("buyers", [BUYER]), counter_file=tmp_path / "state" / "auto-runs.json",
+                              warning_s=0, show=lambda s: None, **kw)
+
+
+def test_auto_runs_a_listed_buyers_job_without_enable(fake_robot, robot_info, signer, tmp_path):
+    pol = auto(tmp_path)
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path / "ep", policy=pol, buyer=BUYER)
+    (tmp_path / "ep").mkdir()
+    a.run_job(job(order=ORDER_75))
+    assert [s for s, _ in states(sent)] == ["claimed", "awaiting_approval", "running"], states(sent)
+    assert len(uploads) == 2 and pol.runs_today() == 1
+
+
+def test_auto_declines_unlisted_buyers_and_fast_orders(fake_robot, robot_info, signer, tmp_path):
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path), buyer="0x" + "cd" * 20)
+    a.run_job(job(order=ORDER_75))
+    assert states(sent)[-1][0] == "declined" and "not on the lab's list" in states(sent)[-1][1]
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path), buyer=BUYER)
+    a.run_job(job(order=ORDER))                                          # speed_factor 100
+    assert states(sent)[-1][0] == "declined" and "above the lab's limit for automatic runs (75)" in states(sent)[-1][1]
+    assert uploads == [] and not (tmp_path / "state").exists()
+
+
+def test_auto_refuses_fast_orders_at_quote_time(fake_robot, robot_info, signer, tmp_path):
+    a, _, _ = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path, max_speed=75))
+    assert a.validate(ORDER_75.decode())["ok"] is True
+    v = a.validate(ORDER.decode())
+    assert v["ok"] is False and v["errors"] == ["speed_factor 100 is above the lab's limit for automatic runs (75)"]
+
+
+def test_auto_daily_cap(fake_robot, robot_info, signer, tmp_path):
+    pol = auto(tmp_path, jobs_per_day=1)
+    pol.record_run()
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path / "ep", policy=pol, buyer=BUYER)
+    a.run_job(job(order=ORDER_75))
+    assert states(sent)[-1][0] == "failed" and "1 runs already today" in states(sent)[-1][1] and uploads == []
+
+
+@pytest.mark.parametrize("state", [{"on_duty": True, "paused": True}, {"on_duty": False, "paused": False}, "error"])
+def test_auto_holds_while_paused_or_off_duty(fake_robot, robot_info, signer, tmp_path, state):
+    def op():
+        if state == "error":
+            raise OSError("no network")
+        return state
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path), buyer=BUYER,
+                                  operator_state=op)
+    j = job(order=ORDER_75)
+    a.seen.add(j["id"])
+    a.run_job(j)
+    last = states(sent)[-1]
+    assert last[0] == "awaiting_approval" and last[1].startswith("on hold"), last
+    assert j["id"] not in a.seen and uploads == []                        # sent again on resume, then runs
+
+
+def test_auto_pause_during_the_warning_wins(fake_robot, robot_info, signer, tmp_path):
+    answers = iter([{"on_duty": True, "paused": False}, {"on_duty": True, "paused": True}])
+    pol = auto(tmp_path)
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path / "ep", policy=pol, buyer=BUYER,
+                                  operator_state=lambda: next(answers))
+    (tmp_path / "ep").mkdir()
+    a.run_job(job(order=ORDER_75))
+    last = states(sent)[-1]
+    assert last[0] == "awaiting_approval" and "nothing moved" in last[1], last
+    assert "running" not in [s for s, _ in states(sent)] and uploads == [] and pol.runs_today() == 0
+    assert list((tmp_path / "ep").iterdir()) == []                       # the recorder never started
+
+
+def test_auto_buyers_file(tmp_path):
+    f = tmp_path / "buyers.txt"
+    f.write_text("# Crow's buyer agent\n" + BUYER + "\n\n")
+    assert approval.Automatic.load_buyers(f) == [BUYER]
+    f.write_text("not-an-address\n")
+    with pytest.raises(ValueError):
+        approval.Automatic.load_buyers(f)
+
+
+@pytest.mark.parametrize("extra, message", [
+    ([], "needs --auto-buyers"),
+    (["--auto-buyers", "missing.txt"], "--auto-buyers:"),
+])
+def test_auto_mode_needs_a_buyers_list(extra, message, tmp_path):
+    r = subprocess.run([sys.executable, "-m", "roaas.cli", "agent", "--cloud", "https://example.invalid", "--robot-info",
+                        str(KIT / "lab_limits_cr3a.json"), "--approval", "auto", *extra], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60,
+                       env=dict(os.environ, ROAAS_LAB_TOKEN="x", PYTHONPATH=str(REPO / "provider")))
+    assert r.returncode != 0 and message in r.stderr, r.stdout + r.stderr

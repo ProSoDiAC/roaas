@@ -164,3 +164,9 @@ roaas agent --cloud <URL> --robot-info <KIT>\robot_info_cr3a.json --host 192.168
   person runs `roaas ops open` and types `ENABLE <code>`.
 - `--keys-dir <KIT>\keys` **reads** the lab key so that the fingerprint stays the same. The agent writes
   nothing in `<KIT>`.
+
+**4c. Automatic mode (D27), only when the person decides to use it.** The person creates `C:\roaas\auto_buyers.txt`
+with the allowed buyers' addresses, one per line, and starts the agent with the command in `C:\roaas\docs\OPERATOR.md`,
+section "Automatic mode". You may check the file's format (`0x` and 40 hex characters per line); never add an
+address yourself.
+

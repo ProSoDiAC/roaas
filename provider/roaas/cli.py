@@ -139,7 +139,8 @@ def cmd_offers(a):
     bad = ct.floats_in(tmpl)
     if bad:
         sys.exit(f"[offers] the template holds non-integer numbers (Crow ADR-0022): {bad[:5]}")
-    cfg = ct.adapter_config(a.job_api, a.payout, {"deliverWithinSec": int(pricing.get("deliver_within_sec", 259200))})
+    cfg = ct.adapter_config(a.job_api, a.payout, {"deliverWithinSec": int(pricing.get("deliver_within_sec", 259200))},
+                            quote_auth=not a.no_quote_auth)
     (out / "template.json").write_text(ct.dumps(tmpl))
     (out / "seller.json").write_text(ct.dumps(cfg))
     (out / "offers.json").write_text(ct.dumps(ct.offers_catalog(adapter, pricing, a.job_api)))
@@ -177,8 +178,28 @@ def cmd_agent(a):
     if local and a.live:
         sys.exit("[agent] --live is for the real robot; the simulator on this machine runs without it "
                  "(and takes only rehearsal deals)")
+    if a.approval == "auto":
+        if not a.auto_buyers:
+            sys.exit("[agent] --approval auto needs --auto-buyers FILE: the buyers' addresses allowed to run the arm "
+                     "without ENABLE, one per line (keep this file on the lab PC, not in the repository)")
+        try:
+            buyers = approvals.Automatic.load_buyers(a.auto_buyers)
+        except (OSError, ValueError) as e:
+            sys.exit(f"[agent] --auto-buyers: {e}")
+        if not buyers:
+            sys.exit(f"[agent] {a.auto_buyers} lists no buyer: nobody could run the arm automatically")
+        if not 1 <= a.auto_max_speed <= 100 or a.auto_jobs_per_day < 1 or a.auto_warning_s < 0:
+            sys.exit("[agent] --auto-max-speed 1..100, --auto-jobs-per-day 1 or more, --auto-warning-s 0 or more")
+        policy = approvals.Automatic(buyers=buyers, counter_file=Path(a.out) / "auto-runs.json",
+                                     max_speed=a.auto_max_speed, jobs_per_day=a.auto_jobs_per_day,
+                                     warning_s=a.auto_warning_s)
+        print(f"[agent] AUTOMATIC MODE: no ENABLE. {len(buyers)} buyer(s) allowed, speed up to {a.auto_max_speed}%, "
+              f"at most {a.auto_jobs_per_day} runs a day, {a.auto_warning_s:g} s warning. "
+              "Pause with `roaas ops pause` before anyone enters the cell.")
+    else:
+        policy = "on-site-job" if a.live else approvals.SimulatorOnly()
     agent = LabAgent(cloud=a.cloud, token=token, robot_info=json.loads(Path(a.robot_info).read_text(encoding="utf-8")),
-                     host=a.host, approval="on-site-job" if a.live else approvals.SimulatorOnly(),
+                     host=a.host, approval=policy,
                      signer=signers.make_signer(a.signer, a.keys_dir), out_dir=Path(a.out),
                      dashboard_port=a.dashboard_port, feedback_port=a.feedback_port, on_duty=not a.off_duty,
                      fetch_terms=crow_terms_fetcher(a.crow_operators))
@@ -273,6 +294,7 @@ def main(argv=None):
     p.add_argument("--pricing", help="pricing JSON (default: <out>/pricing.json, created with placeholders)")
     p.add_argument("--out", default="crow")
     p.add_argument("--rehearsal", action="store_true", help="terms for simulator runs only (never for a deal)")
+    p.add_argument("--no-quote-auth", action="store_true", help="let anyone ask for a quote (no buyer credential)")
     p.set_defaults(func=cmd_offers)
     p = sub.add_parser("scope")
     p.add_argument("order")
@@ -296,6 +318,12 @@ def main(argv=None):
     p.add_argument("--off-duty", action="store_true", help="connect, but accept no quotes")
     p.add_argument("--crow-operators", default="https://api.crow.direct,https://api2.crow.direct",
                    help="Crow operators the agent reads each deal's terms from (comma-separated)")
+    p.add_argument("--approval", choices=["on-site", "auto"], default="on-site",
+                   help="on-site: the operator types ENABLE <code> for each job (default); auto: no ENABLE (D27)")
+    p.add_argument("--auto-buyers", help="auto: file with the allowed buyers' addresses, one per line")
+    p.add_argument("--auto-max-speed", type=int, default=75, help="auto: highest speed_factor accepted (default 75)")
+    p.add_argument("--auto-jobs-per-day", type=int, default=10, help="auto: most automatic runs per day (default 10)")
+    p.add_argument("--auto-warning-s", type=float, default=10, help="auto: warning before the arm starts (default 10 s)")
     p.set_defaults(func=cmd_agent)
     p = sub.add_parser("ops")
     p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline"])

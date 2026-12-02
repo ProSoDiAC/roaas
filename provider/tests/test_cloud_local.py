@@ -262,3 +262,54 @@ def test_a_run_cut_by_a_crash_fails_and_is_never_resent(cloud, agent):
         code, body = lab_call(cloud, "POST", f"/api/lab/jobs/{jid}/retry", {})
         assert code == 200 and json.loads(body)["pushed"] is True
         assert jid in pushed(ws)                                   # only the operator's retry sends it again
+
+
+def _job_ids(ws, seconds=2.0, answer_validate=False):
+    """Job ids the cloud sends to a stand-in agent within `seconds`; optionally answers the lab's quote checks."""
+    got, t0 = [], time.time()
+    while time.time() - t0 < seconds:
+        try:
+            m = json.loads(ws.recv(timeout=0.3))
+        except TimeoutError:
+            continue
+        if m.get("type") == "job":
+            got.append(m["job"]["id"])
+        elif m.get("type") == "validate" and answer_validate:
+            ws.send(json.dumps({"type": "validate_result", "id": m["id"], "ok": True, "errors": [], "warnings": [],
+                                "estimate": {"motion_s": 2, "motion_upper_s": 4, "recording_upper_s": 20, "segments": 2}}))
+    return got
+
+
+def test_paid_jobs_wait_while_paused_and_start_on_resume(cloud, agent):
+    """D27: in automatic mode the pause keeps the arm still, so a job funded meanwhile is not sent until resume."""
+    from websockets.sync.client import connect
+    ws_url = cloud.replace("http://", "ws://") + "/api/lab/ws"
+    status = {"robot": "dobot_cr3a", "ready": True, "on_duty": True, "busy": False, "job_id": None}
+    order3 = encode_task("dobot_cr3a", "joint_waypoints", "cloud-e2e-003", "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                         {"speed_factor": 50, "waypoints": [[2, -2, 4, 4, -4, 8]]})
+    scope3 = scope_of(order3)
+    with connect(ws_url, additional_headers={"Authorization": f"Bearer {LAB_TOKEN}"}) as ws:
+        ws.send(json.dumps({"type": "hello", "status": status}))
+        _job_ids(ws, 1.0)
+        out = {}
+        th = threading.Thread(target=lambda: out.update(q=call(cloud, "POST", "/api/crow/quote", {"scope": scope3})))
+        th.start()
+        _job_ids(ws, 4.0, answer_validate=True)
+        th.join(10)
+        code, body = out["q"]
+        assert code == 200, body
+        assert lab_call(cloud, "POST", "/api/lab/ops/pause", {})[0] == 200
+        cid = "0x" + "e3" * 32
+        code, body = call(cloud, "POST", "/api/crow/jobs", {"commitmentId": cid, "quoteId": json.loads(body)["quoteId"],
+                                                           "scope": scope3}, headers={"Idempotency-Key": cid})
+        assert code == 200, body
+        jid = json.loads(body)["jobId"]
+        assert jid not in _job_ids(ws)                                  # paused: the job waits in the cloud
+        assert lab_call(cloud, "POST", "/api/lab/ops/resume", {})[0] == 200
+        assert jid in _job_ids(ws)                                      # resumed: sent to the lab
+        assert lab_call(cloud, "POST", "/api/lab/ops/close", {})[0] == 200
+        ws.send(json.dumps({"type": "hello", "status": status, "fresh": False}))     # the agent reconnects
+        assert jid not in _job_ids(ws)                                  # still off duty: a reconnect does not reopen
+        st = json.loads(call(cloud, "GET", "/api/status", key=None)[1])
+        assert st["on_duty"] is False, st
+        assert lab_call(cloud, "POST", "/api/lab/ops/open", {})[0] == 200
