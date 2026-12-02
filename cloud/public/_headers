@@ -1,0 +1,21 @@
+# Response headers for the static site (Workers static assets). The pages use no inline scripts or styles, so the
+# Content-Security-Policy can allow only this origin. The JSON API answers from the Worker and is not affected.
+# Patterns must not overlap: every rule that matches a path adds its headers.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Cross-Origin-Opener-Policy: same-origin
+
+/assets/site.css
+  Cache-Control: public, max-age=3600
+
+/assets/site.js
+  Cache-Control: public, max-age=3600
+
+/assets/img/*
+  Cache-Control: public, max-age=86400
+
+/assets/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
