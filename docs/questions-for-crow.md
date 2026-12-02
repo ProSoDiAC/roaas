@@ -46,9 +46,11 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   measured need appears". Our deliveries stay under 1,000,000 bytes, and the lab checks it before upload.
 - **Measured (2026-12-01, D26):** the pilot's 22 s run made a 153,927-byte delivery (about 6.9 KB/s with gzip),
   so the pilot's format fits about 150 s in 1 MiB.
-- **Status:** open
-- **Answer:**
-- **Date:**
+- **Status:** answered
+- **Answer:** The pattern is fine. Crow's buyer checks the waypoints on the telemetry it receives, so the
+  delivered part must cover the whole run. Ours does: the signed preview runs from the first sample to the last,
+  with at most 500 ms between samples (`MAX_PREVIEW_STEP_MS`) and up to 10,000 samples.
+- **Date:** 2026-12-02
 
 ## Q4. Passing the refusal reason through at quote time
 
@@ -104,9 +106,16 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Question:** How do buyer agents find hosted sellers? Is there a listing, or only the card page? Is
   `card.schema.json` stable?
 - **Why:** Offer templates must be published where agents look.
-- **Status:** open
-- **Answer:**
-- **Date:**
+- **Status:** answered (from Crow's repository)
+- **Answer:** There is no listing. A buyer reads the seller's card on the seller's own site: a `crow-agent` JSON
+  (schema https://crow.direct/card.schema.json) in the page and as `agent.json` beside it, with `seller`, the
+  offers and `intake.encryptionPublicKey` (x25519). Since ADR-0057 (live on the testnet operators on 2026-12-02,
+  schema 0.16) the buyer seals a proposal to that key and posts it to the operators' request inbox
+  (`POST /v1/requests`), addressed to the seller's address. The seller lists it with a read token signed by that
+  address (`GET /v1/requests`, notice `request.received` on `/v1/events`) and answers with an ordinary offer whose
+  nonce is the request ID, or stays silent. Rafa (2026-12-02): "the only thing I need is an address where you
+  have a catalogue of the robot actions".
+- **Date:** 2026-12-02
 
 ## Q10. From testnet to real use (later)
 
@@ -126,9 +135,12 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Why:** Today a check can pin the buyer's exact order text (`const "{{order}}"`), but it cannot check each
   arrival against its own waypoint. That check stays seller-declared (covered by the signature) and is
   verified by the buyer offline.
-- **Status:** open (narrowed)
+- **Status:** answered
 - **Answer:** `passes_through` now exists and checks a series against waypoints in the terms. To use it with the BUYER's waypoints, the hosted adapter would need per-deal integer lists: a scope rule type such as a list of integer lists (millidegrees), filled by a whole `{{waypointsMdeg}}` placeholder, or extra checks returned by our `quote`. Ask which Crow prefers.
-- **Date:** 2026-11-25
+  **Crow (2026-12-02):** yes, Crow's checks include `passes_through`, so the exact path of each deal can go in
+  its terms. With the request inbox (ADR-0057) the buyer's sealed proposal carries its own terms and checks, so
+  the path can arrive with the request; the seller checks it against the order before offering.
+- **Date:** 2026-11-25; answered 2026-12-02
 
 ## Q12. Telling a real arm from the simulator
 
@@ -140,6 +152,8 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Measured (2026-12-01, D26):** the pilot's `target-host` check passed on the real arm with `robot_host`
   `192.168.5.1`, so the address-based check works when the bridge is configured right. Our templates use
   `recorder.simulator` instead (D19), which does not depend on the address the lab types.
-- **Status:** open (we chose a proposal)
+- **Status:** answered
 - **Answer:** ROaaS manifests carry a signed `recorder.simulator` (true only for a robot on the lab PC itself) and our checks require it to be false (true in rehearsal terms). Ask whether Crow is fine with this instead of `target_host`.
-- **Date:** 2026-11-25
+  **Crow (2026-12-02):** a `recorder.simulator` flag in the signed manifest is fine. Like the address, it is the
+  lab's own claim, and it is simpler to check.
+- **Date:** 2026-11-25; answered 2026-12-02

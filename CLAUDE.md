@@ -27,7 +27,7 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 | --- | --- |
 | 1 Crow report, 2 architecture | ✅ `docs/CROW_SELLER_REPORT.md`, `docs/ARCHITECTURE.md` |
 | 3 core + CR3A adapter, 4 offers and checks, 6 operator CLI | ✅ |
-| 5 Crow testnet integration | 🟡 Full deal Released on Crow's **local simulator**; Worker **deployed** (D23) with prices (D25); Crow's own pilot Released on Sepolia with the real arm (D26). Missing: Crow hosting our adapter, a ROaaS deal on testnet |
+| 5 Crow testnet integration | 🟡 Full deal Released on Crow's **local simulator**; Worker **deployed** (D23) with prices (D25); Crow's own pilot Released on Sepolia with the real arm (D26). Missing: a seller adapter that runs (hosted by Crow, or Crow's `seller-worker.mjs` on our Cloudflare) and hears Crow's request inbox (ADR-0057), our `crow-agent` card, a ROaaS deal on testnet |
 | 7 docs | ⏳ provider setup, adding a robot, offer authoring, buyer guide |
 | 8 one real testnet job on the CR3A, operator present | ⏳ |
 
@@ -75,6 +75,16 @@ with 6 decimals (`"200000000"` = 200 tUSDC); a push to `main` rebuilds nothing b
    Then agree a first ROaaS testnet deal, with the rehearsal terms and the fake robot first. Rafa's next test
    (week of 2026-12-07): his agent proposes a price 1 tUSDC below the list with a 4-day window, unannounced (D30).
    He needs the `seller.json` with the D30 options, and the buyer address his agent will use (for the policy).
+
+   **Changed on 2026-12-02: the test goes through Crow's request inbox** (ADR-0057, live on the testnet operators,
+   schema 0.16; `docs/questions-for-crow.md`, Q9). Rafa's buyer reads our `crow-agent` card, seals a proposal to
+   our intake key and posts it to the operators; the seller lists it with a read token and answers with an offer
+   whose nonce is the request ID, or stays silent. Missing on our side: the card on the site (`seller`,
+   `intake.encryptionPublicKey`, the offer), and a seller that holds a selling key, reads the inbox and turns a
+   proposal into a D30 proposal (email to the operator) before it offers. Crow's adapter (`serve.mjs`,
+   `seller-worker.mjs`) does not read the inbox yet; Crow lists "the lab's tool" as open. Ask Rafa who builds it.
+   Quote credentials do not cover the inbox; the buyer's address arrives inside the proposal, so the signed
+   policy can be checked before any offer.
 2. **Agent:** renders of the new site (robot cards → detail screen), several variants for the user to choose.
 3. **The user, at the mini PC, once (D31):** `git pull`, then `scripts/windows/save-lab-token.ps1` and
    `scripts/windows/install-autostart.ps1`: after the logon the agent starts by itself (real robot, on-site
