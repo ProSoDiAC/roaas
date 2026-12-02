@@ -437,4 +437,20 @@ on leave it ready without retyping the environment and the token. `scripts/windo
 - **Not covered:** the Windows logon itself. Automatic logon would store the Windows password on the PC; it is
   the lab's choice, not set by these scripts.
 
+**D32. An exhibition demo outside ROaaS.** The user asked for a way to show the arm moving at an exhibition
+(2026-12-03), without Crow. `scripts/cr3a_demo.py`, started on the lab PC by `scripts/windows/demo.ps1`:
+
+- **Only the dashboard.** No cloud, token, job, recording or signature; the same commands and the same ending as
+  the kit's `episode.py` (`EnableRobot`, `SpeedFactor`, `MovJ(joint=...)`, then `Stop()` and `DisableRobot()`).
+- **The program.** `show` (default): a wave of the wrist, then the three waypoints of the first recordings on
+  this arm (2026-11-25); every joint value stays within the range those runs covered. `proven`: those three
+  waypoints only. `--order` takes any kit order file.
+- **Limits.** Every point, home included, inside the lab's public envelope; speed at most 50% (default 30%).
+  Out of limits is refused, never clamped.
+- **The operator.** The program is printed and the operator types `ENABLE` once, at the arm. Each cycle starts
+  from a disabled robot and ends disabled at home; the next one starts on Enter, or after a pause with `--loop`.
+  Ctrl+C sends `Stop()` and `DisableRobot()` (tested on the fake robot during the motion); the emergency stop
+  stays the first way to stop.
+- **The agent** started at logon (D31) must be closed first: the launcher refuses to start while it runs.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.
