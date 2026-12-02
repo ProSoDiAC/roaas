@@ -31,8 +31,10 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 | 7 docs | ⏳ provider setup, adding a robot, offer authoring, buyer guide |
 | 8 one real testnet job on the CR3A, operator present | ⏳ |
 
-- **Mini PC:** read-only checks, test suite and fake-robot rehearsal passed on 2026-11-26
-  (`docs/setup/minipc-agent-brief.md`, parts 1 and 3). Part 4 (agent connected to the cloud) not done yet.
+- **Mini PC:** read-only checks, test suite and fake-robot rehearsal passed on 2026-11-26 (brief parts 1 and 3);
+  **part 4a passed on 2026-12-02**: the agent with the fake robot on the real Worker validated quotes sent through
+  the cloud (200 tUSDC for 3 waypoints; J1 = 25° refused). Run `roaas agent` in one window only: two agents with
+  the same token replace each other endlessly.
 - **Crow's one-run pilot** (D18) was **Released on 2026-12-01** (D26). It used Rafa's bridge, not ROaaS code. Its
   numbers recalibrated the recording estimate (`RECORDING_OVERHEAD_S` 15 s, interim).
 - **Safety guards of Crow's pilot bridge** are in the agent (D22); **Crow at `29814a5d`** (2026-11-30) checked
@@ -45,8 +47,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 Prices (D25): 170 tUSDC + 10 per waypoint, so a 3-waypoint order costs 200. `crow/pricing.json` is in base units
 with 6 decimals (`"200000000"` = 200 tUSDC); after any change, rebuild `crow/` and redeploy (commands below).
 
-1. **The user, at the mini PC:** brief part 4a (agent with the fake robot, connected to the cloud); try typing
-   keys before the ENABLE prompt appears (they must be ignored).
+1. **The user:** the parameters of the automatic approval mode (option C, chosen 2026-12-02): speed cap, hours,
+   jobs per day, who gets quote credentials, notification email. Then the agent implements it (D27).
 2. **The user:** send Rafa `crow/seller.json` and `crow/template.json`, plus `ADAPTER_KEY` over a private
    channel (encrypted if Rafa provides a public key). Ask about a first testnet deal with the rehearsal terms
    (`crow/rehearsal/`) and the fake robot.
