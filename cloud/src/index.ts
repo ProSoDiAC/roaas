@@ -15,6 +15,7 @@ export interface Env {
   ASSETS: Fetcher;
   ADAPTER_KEY?: string;
   LAB_TOKEN?: string;
+  ADMIN_TOKEN?: string;      // publishes the robot's signed policy (D28, D29); held only by the administration workflow
   OPERATORS: string;
   ROBOT_ID: string;
   MAX_QUEUE: string;
@@ -51,6 +52,16 @@ export default {
       if (p === '/api/crow/jobs' && req.method === 'POST') return forward('/crow/jobs');
       if (/^\/api\/crow\/jobs\/[A-Za-z0-9-]{1,80}\/result$/.test(p) && req.method === 'GET') return forward(p.slice(4));
       return deny(404, 'not found');
+    }
+
+    if (p === '/api/lab/policy') {
+      // Publishing a policy needs the administrator's token, not the lab's; reading it, either. The policy is signed,
+      // so neither token can forge one: this only keeps the lab PC from replacing it.
+      const auth = req.headers.get('authorization') ?? '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
+      const admin = sameSecret(token, env.ADMIN_TOKEN);
+      if (req.method === 'PUT' ? !admin : !(admin || sameSecret(token, env.LAB_TOKEN))) return deny(401, 'unauthorized');
+      return forward('/lab/policy');
     }
 
     if (p.startsWith('/api/lab/')) {

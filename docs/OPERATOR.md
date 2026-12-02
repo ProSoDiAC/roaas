@@ -114,15 +114,9 @@ The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1
 - **Still missing (D27):** the camera and the university safety office's approval. Until then the pause switch is
   the only protection while someone is in the cell.
 
-### Changing the rules (administrator, on the Mac)
+### Changing the rules (administrator, D29)
 
-```bash
-cd ~/dev/roaas
-export ROAAS_LAB_TOKEN=...            # the lab token
-PYTHONPATH=provider provider/.venv/bin/python -m roaas.cli policy set --cloud <cloud> --key secrets/admin-policy.pem \
-    --buyers 0x...,0x... --max-speed 75 --jobs-per-day 10 --warning-s 10
-PYTHONPATH=provider provider/.venv/bin/python -m roaas.cli policy show --cloud <cloud> --policy-key secrets/admin-policy.pem.pub
-```
-
-Each `set` publishes the next version; the agent picks it up at once if connected, or when it connects.
+The rules are files in the private repository `roaas-ops` (`policies/<robot>.json`). Edit one on GitHub, in the
+browser, commit, then approve the "policy-signing" run when GitHub asks. The workflow signs the next version and
+publishes it; the agent picks it up at once if connected, or when it connects. No personal computer is involved.
 

@@ -53,13 +53,20 @@ def keygen(path: Path) -> str:
     return public_line(key.public_key())
 
 
-def load_private(path: Path):
+def load_private_pem(pem: bytes, name: str = "the key"):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    key = serialization.load_pem_private_key(Path(path).read_bytes(), password=None)
+    try:
+        key = serialization.load_pem_private_key(pem, password=None)
+    except (ValueError, TypeError):
+        raise PolicyError(f"{name} is not a PEM private key") from None
     if not isinstance(key, Ed25519PrivateKey):
-        raise PolicyError(f"{path} is not an Ed25519 private key")
+        raise PolicyError(f"{name} is not an Ed25519 private key")
     return key
+
+
+def load_private(path: Path):
+    return load_private_pem(Path(path).read_bytes(), str(path))
 
 
 def _raw(public_key) -> bytes:

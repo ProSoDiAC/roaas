@@ -22,7 +22,7 @@ from roaas.core.verify import verify_delivery
 
 pytestmark = [pytest.mark.robot,
               pytest.mark.skipif(os.environ.get("ROAAS_CLOUD_E2E") != "1", reason="set ROAAS_CLOUD_E2E=1")]
-ADAPTER_KEY, LAB_TOKEN = "test-adapter-key", "test-lab-token"
+ADAPTER_KEY, LAB_TOKEN, ADMIN_TOKEN = "test-adapter-key", "test-lab-token", "test-admin-token"
 PRICING = {"token": "0x00000000000000000000000000000000000000aa", "deliver_within_sec": 86400,
            "joint_waypoints": {"formula": "base + per_waypoint x waypoints", "base": "20000000", "per_waypoint": "1000000"},
            "repeatability": {"formula": "x", "base": "30000000", "per_waypoint": "1000000"}}
@@ -48,7 +48,7 @@ def cloud(tmp_path_factory):
     proc = subprocess.Popen(
         ["npx", "--no-install", "wrangler", "dev", "--port", str(port), "--ip", "127.0.0.1",
          "--persist-to", str(tmp_path_factory.mktemp("wrangler-state")),
-         "--var", f"ADAPTER_KEY:{ADAPTER_KEY}", "--var", f"LAB_TOKEN:{LAB_TOKEN}", "--var", "SKIP_HELD_CHECK:1",
+         "--var", f"ADAPTER_KEY:{ADAPTER_KEY}", "--var", f"LAB_TOKEN:{LAB_TOKEN}", "--var", f"ADMIN_TOKEN:{ADMIN_TOKEN}", "--var", "SKIP_HELD_CHECK:1",
          # the public https address the deployed Worker would have (links in deliveries must be https)
          "--var", "PUBLIC_BASE:https://roaas-dev.example.workers.dev",
          "--var", f"PRICING_JSON:{json.dumps(PRICING)}"],
@@ -316,31 +316,44 @@ def test_paid_jobs_wait_while_paused_and_start_on_resume(cloud, agent):
 
 
 def test_signed_policy_is_stored_and_passed_on(cloud, agent, tmp_path):
-    """D28: the administrator publishes a signed policy; the cloud keeps it, refuses older versions and other robots,
-    and hands it to the lab agent when it connects (the agent verifies the signature itself)."""
+    """D28, D29: the administrator publishes a signed policy, from a policy file as the administration workflow does;
+    the cloud keeps it, refuses older versions, other robots and the lab's token, and hands it to the lab agent."""
     from roaas.core import policy as P
     from websockets.sync.client import connect
     key = tmp_path / "admin.pem"
     P.keygen(key)
-    (tmp_path / "admin.pem.pub").write_text(P.public_line(P.load_private(key).public_key()))
-    env = dict(os.environ, ROAAS_LAB_TOKEN=LAB_TOKEN, PYTHONPATH=str(REPO / "provider"))
-
-    def policy(*args):
-        return subprocess.run([sys.executable, "-m", "roaas.cli", "policy", *args, "--cloud", cloud],
-                              capture_output=True, text=True, timeout=60, env=env)
-    assert "no policy in the cloud yet" in policy("show").stdout
-    r = policy("set", "--key", str(key), "--buyers", "0x" + "ab" * 20)
-    assert r.returncode == 0 and "published policy v1" in r.stdout, r.stdout + r.stderr
-    r = policy("set", "--key", str(key), "--buyers", "0x" + "ab" * 20, "--max-speed", "50")
-    assert "published policy v2" in r.stdout and "speed up to 50%" in r.stdout, r.stdout + r.stderr
-    r = policy("show", "--policy-key", str(tmp_path / "admin.pem.pub"))
-    assert "v2" in r.stdout and "signature: VALID" in r.stdout, r.stdout + r.stderr
     priv = P.load_private(key)
+    (tmp_path / "admin.pem.pub").write_text(P.public_line(priv.public_key()))
+    env = dict(os.environ, ROAAS_ADMIN_TOKEN=ADMIN_TOKEN, ADMIN_POLICY_KEY=key.read_text(),
+               PYTHONPATH=str(REPO / "provider"))
+
+    def policy(*args, token=ADMIN_TOKEN):
+        return subprocess.run([sys.executable, "-m", "roaas.cli", "policy", *args],
+                              capture_output=True, text=True, timeout=60, env=dict(env, ROAAS_ADMIN_TOKEN=token))
+    assert "no policy in the cloud yet" in policy("show", "--cloud", cloud).stdout
+    spec = tmp_path / "dobot_cr3a.json"
+    spec.write_text(json.dumps({"cloud": cloud, "robot": "dobot_cr3a", "note": "test",
+                                "auto": {"buyers": ["0x" + "ab" * 20], "max_speed": 75, "jobs_per_day": 10, "warning_s": 10}}))
+    r = policy("set", "--from", str(spec), "--key-env", "ADMIN_POLICY_KEY", "--token-env", "ROAAS_ADMIN_TOKEN",
+               token=LAB_TOKEN)
+    assert r.returncode != 0 and "401" in r.stderr, r.stdout + r.stderr                    # the lab token cannot
+    r = policy("set", "--from", str(spec), "--key-env", "ADMIN_POLICY_KEY", "--if-changed")
+    assert r.returncode == 0 and "published policy v1" in r.stdout, r.stdout + r.stderr
+    r = policy("set", "--from", str(spec), "--key-env", "ADMIN_POLICY_KEY", "--if-changed")
+    assert "unchanged (v1 in the cloud)" in r.stdout, r.stdout + r.stderr                 # no new version for nothing
+    spec.write_text(spec.read_text().replace('"max_speed": 75', '"max_speed": 50'))
+    r = policy("set", "--from", str(spec), "--key-env", "ADMIN_POLICY_KEY", "--if-changed")
+    assert "published policy v2" in r.stdout and "speed up to 50%" in r.stdout, r.stdout + r.stderr
+    r = policy("show", "--cloud", cloud, "--policy-key", str(tmp_path / "admin.pem.pub"), token=LAB_TOKEN)
+    assert "v2" in r.stdout and "signature: VALID" in r.stdout, r.stdout + r.stderr       # the lab may read it
+    admin = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
     old = P.sign(P.make("dobot_cr3a", 1, buyers=[], max_speed=100, jobs_per_day=10, warning_s=0), priv)
-    assert lab_call(cloud, "PUT", "/api/lab/policy", old)[0] == 409                       # no going back
+    assert call(cloud, "PUT", "/api/lab/policy", old, key=None, headers=admin)[0] == 409   # no going back
     other = P.sign(P.make("another_robot", 9, buyers=[], max_speed=10, jobs_per_day=1, warning_s=0), priv)
-    assert lab_call(cloud, "PUT", "/api/lab/policy", other)[0] == 400
-    assert call(cloud, "GET", "/api/lab/policy", key=None)[0] == 401                        # lab token only
+    assert call(cloud, "PUT", "/api/lab/policy", other, key=None, headers=admin)[0] == 400
+    newer = P.sign(P.make("dobot_cr3a", 3, buyers=[], max_speed=10, jobs_per_day=1, warning_s=0), priv)
+    assert lab_call(cloud, "PUT", "/api/lab/policy", newer)[0] == 401                      # the lab token cannot publish
+    assert call(cloud, "GET", "/api/lab/policy", key=None)[0] == 401                        # no token, no read
     ws_url = cloud.replace("http://", "ws://") + "/api/lab/ws"
     with connect(ws_url, additional_headers={"Authorization": f"Bearer {LAB_TOKEN}"}) as ws:
         ws.send(json.dumps({"type": "hello", "fresh": False,

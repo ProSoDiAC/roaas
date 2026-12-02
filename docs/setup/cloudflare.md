@@ -8,15 +8,29 @@ What runs where:
 
 Nothing here costs money: Workers Free, no R2, test tokens only.
 
-**Deployed on 2026-11-26 at `https://roaas.roaas-cloud.workers.dev`.** The two secrets were generated on the Mac
-into `secrets/cloudflare.json` (git-ignored, readable only by the user) and uploaded with
-`npx wrangler deploy --secrets-file ../secrets/cloudflare.json`. Move them to a password manager.
+**Deployed on 2026-11-26 at `https://roaas.roaas-cloud.workers.dev`.** Since D29, deploys run on GitHub
+(`.github/workflows/deploy.yml`) at every change to `main`, never from a personal computer. One-time set-up:
+
+1. **Cloudflare dashboard:**
+   - **API token:** My Profile → API Tokens → Create Token → template **"Edit Cloudflare Workers"**, limited to this
+     account.
+   - **Account ID:** Workers & Pages → the right-hand column.
+2. **GitHub:** this repository → Settings → Secrets and variables → Actions. Add `CLOUDFLARE_API_TOKEN` and
+   `CLOUDFLARE_ACCOUNT_ID`. Paste them there directly, in the browser.
+3. **The Worker's own secrets:** set once, from the Cloudflare dashboard (Workers & Pages → roaas → Settings →
+   Variables and secrets) or with `wrangler secret put`. A deploy never touches them:
+   - `ADAPTER_KEY`, for Crow's adapter;
+   - `LAB_TOKEN`, for the lab PC;
+   - `ADMIN_TOKEN`, for the administration workflow (D29).
+
+The people's copies of `ADAPTER_KEY`, `LAB_TOKEN` and the quote credentials are kept by the user as a backup
+(D29).
 
 **Every HTTP client must send its own User-Agent.** Cloudflare answers 403 "error code: 1010" to Python's default
 one (`Python-urllib/3.x`), on our Worker and on Crow's API alike. The `roaas` package sends
 `roaas/<version>`; WebSocket clients are not affected.
 
-## 1. Deploy the Worker (Mac, once)
+## 1. First deploy by hand (history: how the Worker was first created, 2026-11-26)
 
 ```bash
 cd ~/dev/roaas/cloud
@@ -36,7 +50,7 @@ npx wrangler deploy                             # prints https://roaas.<your-sub
 - **Optional, operator emails:** `npx wrangler secret put RESEND_API_KEY` (a free resend.com key), and set
   `NOTIFY_TO` in `wrangler.jsonc`.
 
-## 2. Prices and the Crow files (Mac)
+## 2. Prices and the Crow files
 
 1. Fill `crow/pricing.json`:
    - `token`: Crow Test USDC on Sepolia, `0xf1a4b68b201e9eddef8a054fb6a931b849d18504`;

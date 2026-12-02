@@ -237,8 +237,15 @@ def cmd_policy(a):
         print(f"[policy] public key:  {pub}  -> copy this file to every lab PC and pass it as --policy-key")
         print(f"         {line}")
         return
+    spec = {}
+    if getattr(a, "from_file", None):                   # a policy file from the administration repository (D29)
+        try:
+            spec = json.loads(Path(a.from_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            sys.exit(f"[policy] {a.from_file}: {e}")
+        a.cloud = a.cloud or spec.get("cloud")
     if not a.cloud:
-        sys.exit("[policy] --cloud URL is required")
+        sys.exit("[policy] --cloud URL is required (or a `cloud` field in the --from file)")
     token = os.environ.get(a.token_env, "")
     if not token:
         sys.exit(f"[policy] set {a.token_env} to the lab token")
@@ -261,13 +268,29 @@ def cmd_policy(a):
                 print(f"[policy] signature: NOT valid ({e})")
         return
     # set
-    buyers = [b for b in (a.buyers or "").split(",") if b.strip()]
+    auto = spec.get("auto", {})
+    robot = spec.get("robot", a.robot)
+    buyers = auto.get("buyers", [b for b in (a.buyers or "").split(",") if b.strip()])
+    tasks = auto.get("tasks", [t for t in a.tasks.split(",") if t] if a.tasks else None)
+    args = dict(buyers=buyers, max_speed=auto.get("max_speed", a.max_speed),
+                jobs_per_day=auto.get("jobs_per_day", a.jobs_per_day), warning_s=auto.get("warning_s", a.warning_s),
+                tasks=tasks, note=spec.get("note", a.note or ""))
     version = (current["policy"]["version"] + 1) if code == 200 else 1
     try:
-        p = policies.make(a.robot, version, buyers=buyers, max_speed=a.max_speed, jobs_per_day=a.jobs_per_day,
-                          warning_s=a.warning_s, tasks=[t for t in a.tasks.split(",") if t] if a.tasks else None,
-                          note=a.note or "")
-        signed = policies.sign(p, policies.load_private(Path(a.key)))
+        p = policies.make(robot, version, **args)
+        if a.if_changed and code == 200:
+            same = lambda q: {k: v for k, v in q.items() if k not in ("version", "issued_at")}  # noqa: E731
+            if same(p) == same(current["policy"]):
+                print(f"[policy] {robot}: unchanged (v{current['policy']['version']} in the cloud), nothing published")
+                return
+        if a.key_env:
+            pem = os.environ.get(a.key_env, "")
+            if not pem:
+                sys.exit(f"[policy] {a.key_env} is empty")
+            key = policies.load_private_pem(pem.encode())
+        else:
+            key = policies.load_private(Path(a.key))
+        signed = policies.sign(p, key)
     except (policies.PolicyError, OSError, ValueError) as e:
         sys.exit(f"[policy] {e}")
     code, body = _lab_http(a.cloud, token, "PUT", "/api/lab/policy", signed)
@@ -406,7 +429,11 @@ def main(argv=None):
     p.add_argument("--tasks", help="set: comma-separated task types allowed automatically (default: all)")
     p.add_argument("--note", help="set: a short note kept in the policy")
     p.add_argument("--policy-key", help="show: also check the signature with this public key file")
-    p.add_argument("--token-env", default="ROAAS_LAB_TOKEN")
+    p.add_argument("--from", dest="from_file", help="set/show: a policy file (robot, auto rules, cloud URL), D29")
+    p.add_argument("--key-env", help="set: read the private key (PEM) from this environment variable instead of --key")
+    p.add_argument("--if-changed", action="store_true", help="set: publish only if the rules differ from the cloud's")
+    p.add_argument("--token-env", default="ROAAS_ADMIN_TOKEN",
+                   help="the administrator's token (publishing needs it; showing also works with the lab token)")
     p.set_defaults(func=cmd_policy)
     p = sub.add_parser("ops")
     p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline"])

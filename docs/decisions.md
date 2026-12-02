@@ -345,8 +345,8 @@ the rules live in the cloud but only the administrator can write them:
 - **The policy** (`roaas-policy/1`) names the robot, a version, and its `auto` rules: buyers, highest speed, runs
   a day, warning length, and optionally the task types allowed automatically. It is kept in the robot's Durable
   Object.
-- **The signature:** the administrator signs it with an **Ed25519** key that never leaves the administrator's
-  computer (`secrets/admin-policy.pem`, git-ignored). The signature covers the canonical JSON of the policy.
+- **The signature:** an **Ed25519** key signs it, over the canonical JSON of the policy. Where that key lives
+  and who signs: D29.
 - **On the lab PC** (mini PC, Raspberry Pi or any other) the agent keeps only the administrator's **public key**
   (`--policy-key`). It applies a policy only when the signature verifies, the robot is its own, and the version
   is higher than the last one it accepted. The last accepted policy is saved on the lab PC, so an older one, for
@@ -355,8 +355,9 @@ the rules live in the cloud but only the administrator can write them:
   and older versions, but it cannot forge or change one. If it withholds an update, the lab keeps the last one.
 - **Without a valid policy, nothing runs automatically:** automatic quotes are refused, and funded jobs wait.
   They start when a policy arrives or the operator resumes.
-- **The administrator's commands:** `roaas policy keygen` (once), `roaas policy set --cloud … --buyers …`
-  (signs the next version and publishes it), `roaas policy show`.
+- **The administrator's tools:** `roaas policy set` signs the next version and publishes it, from a policy file
+  (`--from`) or options; `roaas policy show` reads it back. In practice the administration workflow of D29 runs
+  them.
 - **Replacing a lab PC:** install the agent and give it the administrator's public key and the lab token. The
   robot's signing key is either moved to the new PC or replaced; a new one changes the fingerprint, so the Crow
   templates are rebuilt and sent again.
@@ -366,5 +367,32 @@ the rules live in the cloud but only the administrator can write them:
   - another key, an edited policy, another robot, an older version and a missing policy are all refused or held;
   - in the cloud, publishing, version order, robot check, lab-token access and delivery to the agent work;
   - 98 tests on Python 3.14, 87 on 3.9.
+
+**D29. Nothing depends on anyone's personal computer.** The user asked that no key, secret, deploy or rule be
+tied to their private machine. Running was already independent: the Worker on Cloudflare, the agent on the lab
+PC, the adapter at Crow, and the code on GitHub. Administration moves to GitHub too:
+
+- **Deploys.** `.github/workflows/deploy.yml` runs the tests and deploys the Worker on every change to `main`
+  (or by hand). It uses a Cloudflare API token kept as a GitHub secret (`CLOUDFLARE_API_TOKEN`,
+  `CLOUDFLARE_ACCOUNT_ID`). The `wrangler login` on a personal computer is then revoked.
+- **Rules.**
+  - The robots' policies live in a **private** repository, `roaas-ops`, one file per robot. They list buyers,
+    which need not be public, unlike this repository.
+  - Its workflow signs and publishes a policy when its file changes. It runs in a GitHub environment that
+    requires the administrator's approval.
+  - The signing key exists **only** as that environment's secret (`ADMIN_POLICY_KEY`). It is created straight
+    into it, never written to a disk, and has no backup on purpose: if lost or leaked, a new key is made and its
+    public half replaces the old one on the lab PCs.
+- **A separate administrator token.** Publishing a policy needs the Worker's `ADMIN_TOKEN`, held only by that
+  workflow; the lab's `LAB_TOKEN` can read the policy but not replace it.
+- **Trust.** GitHub becomes the place administration happens. It was already trusted, because the lab PCs take
+  their code from it. Cloudflare still cannot write a rule.
+- **Copies kept by people.** Secrets that a person hands over (`ADAPTER_KEY` and the quote credentials to Crow,
+  `LAB_TOKEN` to the lab PC) are also kept by the user as a backup on a personal device. The lab has no password
+  manager, and the user accepts this compromise. Nothing *runs* from those copies, and every one can be rotated.
+- **Accounts.** GitHub and Cloudflare stay on the user's university e-mail. Two-factor authentication is
+  required on both.
+- **Development.** The repository is the only source of truth; work can be done from any computer, or from
+  Claude Code on the web.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.
