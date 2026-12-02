@@ -76,7 +76,10 @@ with 6 decimals (`"200000000"` = 200 tUSDC); a push to `main` rebuilds nothing b
    (week of 2026-12-07): his agent proposes a price 1 tUSDC below the list with a 4-day window, unannounced (D30).
    He needs the `seller.json` with the D30 options, and the buyer address his agent will use (for the policy).
 2. **Agent:** renders of the new site (robot cards → detail screen), several variants for the user to choose.
-3. **The user, at the mini PC, when switching to automatic mode:**
+3. **The user, at the mini PC, once (D31):** `git pull`, then `scripts/windows/save-lab-token.ps1` and
+   `scripts/windows/install-autostart.ps1`: after the logon the agent starts by itself (real robot, on-site
+   approval), and the desktop's "ROaaS ops" window has everything set.
+   **When switching to automatic mode:**
    - `git -C C:\roaas pull` and `pip install -e ".[agent,test]"`;
    - `C:\roaas\admin-policy.pub`, with the line from `roaas-ops/admin-policy.pub`;
    - the agent with `--approval auto --policy-key C:\roaas\admin-policy.pub` (`docs/OPERATOR.md`).

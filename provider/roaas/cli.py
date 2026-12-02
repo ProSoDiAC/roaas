@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -375,6 +376,12 @@ def _tokens(base_units: str, decimals: int = 6) -> str:
     return f"{whole}{('.' + str(frac).rjust(decimals, '0').rstrip('0')) if frac else ''} tUSDC"
 
 
+def _cloud_arg() -> dict:
+    """--cloud may be left out when ROAAS_CLOUD is set (the lab PC's roaas-env.ps1 sets it)."""
+    cloud = os.environ.get("ROAAS_CLOUD", "").strip()
+    return {"default": cloud} if cloud else {"required": True}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="roaas", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -427,7 +434,8 @@ def main(argv=None):
     p.add_argument("--out")
     p.set_defaults(func=cmd_terms)
     p = sub.add_parser("agent")
-    p.add_argument("--cloud", required=True, help="base URL of the ROaaS job API, e.g. https://roaas.<you>.workers.dev")
+    p.add_argument("--cloud", **_cloud_arg(), help="base URL of the ROaaS job API, e.g. https://roaas.<you>.workers.dev "
+                                                  "(default: $ROAAS_CLOUD)")
     p.add_argument("--robot-info", required=True)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--live", action="store_true")
@@ -466,7 +474,7 @@ def main(argv=None):
     p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline",
                                       "proposals", "accept", "refuse", "test-email"])
     p.add_argument("job", nargs="?", help="a job id (retry, decline) or a proposal id (accept, refuse)")
-    p.add_argument("--cloud", required=True)
+    p.add_argument("--cloud", **_cloud_arg(), help="base URL of the job API (default: $ROAAS_CLOUD)")
     p.add_argument("--reason", help="for decline: why (sent to the operator's email log)")
     p.add_argument("--token-env", default="ROAAS_LAB_TOKEN")
     p.set_defaults(func=cmd_ops)

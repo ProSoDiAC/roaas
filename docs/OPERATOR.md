@@ -9,6 +9,29 @@ This guide is for the person at the robot. There are two ways to run (D27):
 `ROAAS_LAB_TOKEN` must be set in the PowerShell window (`$env:ROAAS_LAB_TOKEN = "…"`). Replace
 `<cloud>` below with `https://roaas.<subdomain>.workers.dev`.
 
+## Ready after a restart (D31, Windows)
+
+Once, on the lab PC, from `C:\roaas` (after `git pull`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\save-lab-token.ps1
+powershell -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\install-autostart.ps1
+```
+
+- The first saves the lab token encrypted for this Windows user on this PC (DPAPI), in
+  `%LOCALAPPDATA%\roaas\lab-token.xml`, outside the repository. Run it again after a token rotation.
+- The second adds **ROaaS agent** to the Startup folder and two desktop shortcuts: **ROaaS agent** (start it by
+  hand) and **ROaaS ops** (a window with the environment, the token and the cloud's address ready: `roaas ops
+  status`, no `--cloud` needed).
+- After the Windows logon, the agent starts by itself after 30 s, in its own window, on the real robot with
+  **on-site approval**: every job still waits for `ENABLE <code>` in that window. Automatic mode is never started
+  this way.
+- It does not start a second agent if one is already running.
+- It starts on duty, so quotes are accepted as soon as the robot is ready. `roaas ops close` if you do not want
+  that while you are away.
+- Undo: `install-autostart.ps1 -Remove`. The robot still has to be prepared as below (no alarm, TCP mode,
+  DobotStudio Pro closed); until then `roaas ops status` says `robot not ready`.
+
 ## Start of a session
 
 1. Prepare the robot:

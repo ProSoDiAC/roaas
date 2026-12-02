@@ -422,4 +422,19 @@ responsible for the robot accepts or refuses the proposed price.
 - **Email.** Operator notifications go to the user's own address through Resend; `RESEND_API_KEY` and `NOTIFY_TO`
   are Worker secrets (the repository is public).
 
+**D31. The lab PC is ready after a restart, in on-site mode.** The user asked that switching the mini PC off and
+on leave it ready without retyping the environment and the token. `scripts/windows/`:
+
+- **The token** is saved once, encrypted with Windows DPAPI for that user on that PC (`Export-Clixml` of a
+  SecureString), in `%LOCALAPPDATA%\roaas`, outside the repository. A plain user environment variable was
+  rejected: it is stored unencrypted in the registry and every process inherits it.
+- **The agent** starts at the Windows logon from the Startup folder, in a visible window, because on-site
+  approvals are typed there. It runs the real robot with on-site approval only; automatic mode (D27) is still
+  started by hand, by the operator's choice. It refuses to start a second agent (two agents with one token
+  replace each other's connection).
+- **No update at start.** The code changes only when the operator runs `git pull`, never by itself at boot.
+- **`--cloud`** defaults to `ROAAS_CLOUD`, which the scripts set.
+- **Not covered:** the Windows logon itself. Automatic logon would store the Windows password on the PC; it is
+  the lab's choice, not set by these scripts.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.
