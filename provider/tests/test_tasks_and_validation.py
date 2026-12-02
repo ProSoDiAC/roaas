@@ -83,6 +83,16 @@ def test_estimate_calibrated_on_the_real_arm():
     assert est.segments == 4
 
 
+def test_recording_bound_covers_the_pilot_run():
+    # Crow's pilot on the real CR3A (D26): 3 waypoints at 30% recorded for 22.18 s. A similar order of ours must get
+    # an upper bound above that, since the deadline guard and the duration cap rely on it.
+    pilot_like = new_task(speed_factor=30, waypoints=[[7, -22, -5, -7, 16, 87], [12, -6, -6, 82, 57, 169],
+                                                      [11, 3, 26, 39, 4, 132]])
+    est = CR3A.estimate(pilot_like)
+    assert est.segments == 4 and 6.0 <= est.motion_s <= 8.0
+    assert est.recording_upper_s >= 22.18 * 1.15
+
+
 def test_too_long_recording_is_refused_at_validation():
     slow = new_task(speed_factor=1, waypoints=[[20, 30, 45, 90, 90, 180], [-20, -30, -45, -90, -90, -180]] * 3)
     v = CR3A.validate(slow)

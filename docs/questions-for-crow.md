@@ -15,6 +15,8 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   - Can the selling key stay with us through `CROW_SIGNER_URL`, or must it be a Worker secret in your
     account?
 - **Why:** The whole deployment plan assumes this (decision D3). The fallback is our own Cloudflare Worker.
+- **Note (2026-12-01):** Crow's pilot ran its seller tool on the robot PC itself, not hosted (D26). Hosting is
+  still the plan for ROaaS; the configuration files are ready with the real URL and prices (D23, D25).
 - **Status:** assumed yes (the lab is in contact with Rafael); details to agree
 - **Answer:** What we will send once our Worker is deployed: `crow/seller.json` and `crow/template.json` (with the job API's URL filled in), and the value of `ROAAS_JOB_API_KEY` through a private channel. The payout address is left out, so payments go to the signing key, unless we give one. The configuration was tested with Crow's own `seller-adapter.ts --sim` against our Worker: deal Released (D20).
 - **Date:**
@@ -42,6 +44,8 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   `maxJudgedPlaintextBytes`: judgment reads at most 1,048,576 bytes of plaintext (also counted as UTF-16 units
   once normalized); the content store keeps up to 10 MiB. Raising the judged limit is "a bound, raised when a
   measured need appears". Our deliveries stay under 1,000,000 bytes, and the lab checks it before upload.
+- **Measured (2026-12-01, D26):** the pilot's 22 s run made a 153,927-byte delivery (about 6.9 KB/s with gzip),
+  so the pilot's format fits about 150 s in 1 MiB.
 - **Status:** open
 - **Answer:**
 - **Date:**
@@ -131,6 +135,9 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   it (a private LAN address such as `192.168.5.1` reveals little), or replace it with an explicit signed
   field such as `recorder.simulator: false`?
 - **Why:** It decides whether ROaaS deliveries can pass the same check as the pilot.
+- **Measured (2026-12-01, D26):** the pilot's `target-host` check passed on the real arm with `robot_host`
+  `192.168.5.1`, so the address-based check works when the bridge is configured right. Our templates use
+  `recorder.simulator` instead (D19), which does not depend on the address the lab types.
 - **Status:** open (we chose a proposal)
 - **Answer:** ROaaS manifests carry a signed `recorder.simulator` (true only for a robot on the lab PC itself) and our checks require it to be false (true in rehearsal terms). Ask whether Crow is fine with this instead of `target_host`.
 - **Date:** 2026-11-25

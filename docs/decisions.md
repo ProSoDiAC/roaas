@@ -239,4 +239,43 @@ same anchor:
 - **Funds:** the testnet faucet grants 1,000 tUSDC per request (up to 1,000,000), so a buyer can pay this.
 - These are test tokens with no value; real prices are a later decision (D2).
 
+## 2026-12-01
+
+**D26. Crow's one-run pilot: Released on Sepolia with the real CR3A.** The lab ran Crow's pilot (D18): Rafa's
+bridge and Crow's seller tool on the mini PC, kit v0.4.5, one order from Crow's buyer agent. ROaaS code was not
+used. From Crow's public API and the episode's manifest:
+
+| | |
+|---|---|
+| Commitment | `0x4fa1d608600532ea539fc9013ea013f0182924affd2f3dff2e16774194fcbea7`, **Released** 2026-12-01 10:09:00 UTC |
+| Price | 200 tUSDC (`200000000`), plus 1 tUSDC adjudicator fee paid by the buyer; delivery window 24 h |
+| Times (UTC) | offered 10:03:04, adjudicator accepted 10:03:06, agreed and funded 10:07:24, delivered 10:08:48 (84 s after funding, ENABLE included), judged and released 10:09:00 (12 s after delivery) |
+| Order | 3 waypoints at 30% speed, legacy CR3A order format |
+| Run | 22.18 s recorded, 2,770 samples (125 Hz; controller period median 8 ms, max 13 ms, no gap over 16 ms), 1440-byte messages only, robot modes 4 → 5 → 7 |
+| Quality | 0 spec violations, 0 continuity violations, 0 resyncs, 0 dropped frames |
+| Delivery | 153,927 bytes (gzipped telemetry inside one JSON); all 11 of the pilot's checks passed, `target-host` included |
+| Clock | PC minus controller: 25,246 s (7.01 h), spread 5.7 ms: the controller clock is still off (D17) |
+
+**What it proves:** the Crow leg end to end on Sepolia with data from the real arm: offer, funding, an on-site
+ENABLE, a signed recording from the wired link, delivery, the adjudicator's checks and the payment. The lab's
+key (fingerprint `0e811c50…289af`), the network set-up (D15) and the "robot starts disabled" rule (D16) held.
+
+**What it does not prove yet:** our cloud (Worker and Durable Object), the `roaas` agent, manifest
+`dobot-episode/0.6`, our 11 checks and the two-level delivery, and a seller adapter hosted by Crow. Phase 8
+covers them.
+
+**Calibration from it:**
+
+- **Recording time:** our estimate for this order was 6.7 s of motion and at most 15.6 s of recording; the run
+  recorded 22.18 s. Motion matches the model; enabling, settling, stopping and disabling take about 15 s, not
+  3.5 s. `RECORDING_OVERHEAD_S` is now 15 s (interim: to refine with the pilot's telemetry split by robot mode),
+  and a test guards the pilot-like case. The motion timeout (1.5 × the motion bound + 30 s, 48 s here) was
+  never at risk.
+- **Size:** 22 s of real telemetry made 153,927 bytes in the pilot's format (about 6.9 KB/s), so that format would
+  fit about 150 s in 1 MiB. Our preview (integer series, uncompressed so that the checks can read it) fits about
+  1.6 min at 125 Hz and is downsampled beyond (D14): no change.
+- **Delivery window:** the pilot used 24 h and delivered 84 s after funding. Ours stays 72 h for now, which leaves
+  the operator time to reach the arm; to revisit with the approval policy.
+- **Price:** 200 tUSDC, as D25.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

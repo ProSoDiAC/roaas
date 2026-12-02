@@ -469,7 +469,7 @@ a fallback (D10).
 |---|---|---|
 | 3 ✅ | `roaas` core and `dobot_cr3a` adapter wrapping the kit: approval callback, recorder after approval, manifest 0.6, estimate, preview, two-level packaging; `fake` robot; manual path | pytest green against the fake controller; a v0.6 episode verifies; tampering is detected |
 | 4 ✅ | Offer and check generator; the two templates | Generated deliveries pass Crow's `check-delivery.ts`, and tampered ones fail |
-| 5 🟡 | Job API on Cloudflare, lab agent, end to end in Crow's local simulation ✅ (Released, 2026-11-25; again with the lab-side safety guards of D22, 2026-11-26), then Sepolia with the hosted adapter | One deal Released on testnet |
+| 5 🟡 | Job API on Cloudflare, lab agent, end to end in Crow's local simulation ✅ (Released, 2026-11-25; again with the lab-side safety guards of D22, 2026-11-26); Worker deployed (D23); **Crow's own pilot Released on Sepolia with the real arm** (2026-12-01, D26: proves the Crow leg, not our cloud, agent or manifest 0.6); then Sepolia with the hosted adapter | One ROaaS deal Released on testnet |
 | 6 ✅ | Operator CLI (`roaas ops status`, `queue`, `open`, `close`, `pause`, `resume`, `retry`, `decline`), per-job approval code, emails | The operator can run a day of jobs from the CLI |
 | 7 | Docs: provider setup (Windows, Linux), adding a robot, offer authoring, buyer guide for Crow | — |
 | 8 | One real testnet job on the CR3A, with the operator present | Released, and the buyer's offline verification passes |

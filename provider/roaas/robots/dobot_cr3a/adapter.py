@@ -32,7 +32,10 @@ MAX_REPEAT_WAYPOINTS = 5
 # Per segment, the slowest joint at peak speed takes D = |dq| / (vmax * speed). Real arm: D + 0.32 s.
 # Upper bound: the minimum-jerk profile of fake_dobot.py, 1.875 D, plus 0.5 s per segment.
 SEGMENT_OVERHEAD_S, UPPER_FACTOR, UPPER_OVERHEAD_S = 0.32, 1.875, 0.5
-RECORDING_OVERHEAD_S = 3.5          # pre-roll, enable, settle, stop and disable, post-roll
+# Pre-roll, enable, settle, stop and disable, post-roll. Crow's pilot on the real arm (2026-12-01, D26): a 3-waypoint
+# order at 30% recorded for 22.18 s with about 7 s of estimated motion, so these steps take about 15 s, not the 3.5 s
+# first assumed. Interim value, to refine with the pilot's telemetry split by robot mode.
+RECORDING_OVERHEAD_S = 15.0
 MAX_PREVIEW_STEP_MS = 500           # the widest gap allowed between preview samples (5 Hz plus jitter)
 PREVIEW_BUDGET_BYTES = 440_000      # the preview travels twice in a delivery (signed text + object)
 
