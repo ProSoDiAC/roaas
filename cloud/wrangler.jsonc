@@ -1,7 +1,9 @@
 // ROaaS job API on Cloudflare Workers (free plan): one Worker and one SQLite Durable Object per robot, which also
 // stores the deliveries and the encrypted telemetry (no R2, so no paid add-on).
 // Secrets (never in this file): ADAPTER_KEY (Crow's seller adapter sends it in X-ROaaS-Key), LAB_TOKEN (the lab
-// agent's bearer token), optional RESEND_API_KEY for operator emails. Set them with `wrangler secret put <NAME>`.
+// agent's bearer token), ADMIN_TOKEN (publishes signed policies); optional RESEND_API_KEY and NOTIFY_TO (the operator's
+// address, private: the repository is public) for operator emails. Set them in the Cloudflare dashboard (Workers &
+// Pages > roaas > Settings > Variables and Secrets, type Secret); a deploy keeps them (decision D29).
 {
   "name": "roaas",
   "main": "src/index.ts",
@@ -17,7 +19,6 @@
     "QUOTES_PER_HOUR": "60",
     "QUOTE_VALID_SEC": "900",
     "RETENTION_DAYS": "30",
-    "NOTIFY_TO": "",
     "NOTIFY_FROM": "ROaaS <onboarding@resend.dev>"
   },
   "observability": { "enabled": true }

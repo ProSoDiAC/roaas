@@ -203,8 +203,8 @@ token in the `ROAAS_LAB_TOKEN` environment variable.
   daily alarm deletes files after `RETENTION_DAYS` (30). No R2.
 - **Free plan:** SQLite Durable Objects; idle hibernating objects are not billed; request bodies up to
   100 MB; 50 subrequests per invocation (we make at most 3, to the operators).
-- **Email:** Resend, if `RESEND_API_KEY` and `NOTIFY_TO` are set (a job is funded, a job fails); otherwise a
-  log line.
+- **Email:** Resend, if the secrets `RESEND_API_KEY` and `NOTIFY_TO` are set (a job is funded, runs, is delivered,
+  is declined or fails; the agent disconnects while on duty); otherwise a log line.
 
 ### 3.5 Crow configuration (`crow/`)
 

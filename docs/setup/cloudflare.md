@@ -47,8 +47,16 @@ npx wrangler deploy                             # prints https://roaas.<your-sub
   - `LAB_TOKEN` goes only to the mini PC.
 - **Check:** `https://roaas.<your-subdomain>.workers.dev/api/status` answers `"online": false` until the lab
   agent connects.
-- **Optional, operator emails:** `npx wrangler secret put RESEND_API_KEY` (a free resend.com key), and set
-  `NOTIFY_TO` in `wrangler.jsonc`.
+- **Optional, operator emails** (decision D27). Both values are Worker **secrets**, never in `wrangler.jsonc`: the
+  repository is public, and a plain variable with the same name would make the next deploy fail.
+  1. Sign up at [resend.com](https://resend.com) with the address that should receive the emails. Without a
+     domain of your own, Resend sends only from `onboarding@resend.dev` (the Worker's `NOTIFY_FROM`) and only to
+     the account's own address, which is what the operator needs.
+  2. In Resend, **API Keys > Create API Key**: permission **Sending access**. Copy the key (`re_…`); it is shown once.
+  3. In the Cloudflare dashboard, **Workers & Pages > roaas > Settings > Variables and Secrets > Add**, type
+     **Secret**: `RESEND_API_KEY` with the key, and `NOTIFY_TO` with the address. Save and deploy.
+  4. Check: with the lab agent on duty, stop it; the email `[ROaaS] lab agent disconnected` arrives within a
+     minute. Look in the junk folder the first time and mark it as not junk.
 
 ## 2. Prices and the Crow files
 
