@@ -178,36 +178,103 @@ def cmd_agent(a):
     if local and a.live:
         sys.exit("[agent] --live is for the real robot; the simulator on this machine runs without it "
                  "(and takes only rehearsal deals)")
+    policy_key = None
     if a.approval == "auto":
-        if not a.auto_buyers:
-            sys.exit("[agent] --approval auto needs --auto-buyers FILE: the buyers' addresses allowed to run the arm "
-                     "without ENABLE, one per line (keep this file on the lab PC, not in the repository)")
+        from .core import policy as policies
+        if not a.policy_key:
+            sys.exit("[agent] --approval auto needs --policy-key FILE: the administrator's public key "
+                     "(one line, ed25519:...). The robot's rules then come signed from the cloud (D28).")
         try:
-            buyers = approvals.Automatic.load_buyers(a.auto_buyers)
+            policy_key = policies.load_public(a.policy_key)
         except (OSError, ValueError) as e:
-            sys.exit(f"[agent] --auto-buyers: {e}")
-        if not buyers:
-            sys.exit(f"[agent] {a.auto_buyers} lists no buyer: nobody could run the arm automatically")
-        if not 1 <= a.auto_max_speed <= 100 or a.auto_jobs_per_day < 1 or a.auto_warning_s < 0:
-            sys.exit("[agent] --auto-max-speed 1..100, --auto-jobs-per-day 1 or more, --auto-warning-s 0 or more")
-        policy = approvals.Automatic(buyers=buyers, counter_file=Path(a.out) / "auto-runs.json",
-                                     max_speed=a.auto_max_speed, jobs_per_day=a.auto_jobs_per_day,
-                                     warning_s=a.auto_warning_s)
-        print(f"[agent] AUTOMATIC MODE: no ENABLE. {len(buyers)} buyer(s) allowed, speed up to {a.auto_max_speed}%, "
-              f"at most {a.auto_jobs_per_day} runs a day, {a.auto_warning_s:g} s warning. "
-              "Pause with `roaas ops pause` before anyone enters the cell.")
+            sys.exit(f"[agent] --policy-key: {e}")
+        policy = approvals.Automatic(counter_file=Path(a.out) / "auto-runs.json")
+        print(f"[agent] AUTOMATIC MODE: no ENABLE. Rules: the robot's signed policy (administrator key "
+              f"{policies.key_id(policy_key)[:24]}...). Pause with `roaas ops pause` before anyone enters the cell.")
     else:
         policy = "on-site-job" if a.live else approvals.SimulatorOnly()
     agent = LabAgent(cloud=a.cloud, token=token, robot_info=json.loads(Path(a.robot_info).read_text(encoding="utf-8")),
                      host=a.host, approval=policy,
                      signer=signers.make_signer(a.signer, a.keys_dir), out_dir=Path(a.out),
                      dashboard_port=a.dashboard_port, feedback_port=a.feedback_port, on_duty=not a.off_duty,
-                     fetch_terms=crow_terms_fetcher(a.crow_operators))
+                     fetch_terms=crow_terms_fetcher(a.crow_operators), policy_key=policy_key)
     try:
         agent.run()
     except KeyboardInterrupt:
         agent.stop.set()
         print("\n[agent] stopped")
+
+
+def _lab_http(cloud: str, token: str, method: str, path: str, body=None):
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(cloud.rstrip("/") + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                                          "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"null")
+        except ValueError:
+            return e.code, None
+
+
+def cmd_policy(a):
+    """The robot's signed policy (D28): `keygen` once on the administrator's computer, then `set` and `show`."""
+    import os
+    from .core import policy as policies
+    if a.action == "keygen":
+        try:
+            line = policies.keygen(Path(a.key))
+        except policies.PolicyError as e:
+            sys.exit(f"[policy] {e}")
+        pub = Path(str(a.key) + ".pub")
+        pub.write_text(line + "\n", encoding="utf-8")
+        print(f"[policy] private key: {a.key} (keep it on this computer only; never in the repository or the cloud)")
+        print(f"[policy] public key:  {pub}  -> copy this file to every lab PC and pass it as --policy-key")
+        print(f"         {line}")
+        return
+    if not a.cloud:
+        sys.exit("[policy] --cloud URL is required")
+    token = os.environ.get(a.token_env, "")
+    if not token:
+        sys.exit(f"[policy] set {a.token_env} to the lab token")
+    code, current = _lab_http(a.cloud, token, "GET", "/api/lab/policy")
+    if code not in (200, 404):
+        sys.exit(f"[policy] the cloud answered {code}: {current}")
+    if a.action == "show":
+        if code == 404:
+            print("[policy] no policy in the cloud yet")
+            return
+        p = current["policy"]
+        print("[policy] " + policies.describe(p))
+        for b in p["auto"]["buyers"]:
+            print(f"           buyer {b}")
+        if a.policy_key:
+            try:
+                policies.verify(current, policies.load_public(a.policy_key), robot=p["robot"])
+                print("[policy] signature: VALID for " + a.policy_key)
+            except (policies.PolicyError, OSError) as e:
+                print(f"[policy] signature: NOT valid ({e})")
+        return
+    # set
+    buyers = [b for b in (a.buyers or "").split(",") if b.strip()]
+    version = (current["policy"]["version"] + 1) if code == 200 else 1
+    try:
+        p = policies.make(a.robot, version, buyers=buyers, max_speed=a.max_speed, jobs_per_day=a.jobs_per_day,
+                          warning_s=a.warning_s, tasks=[t for t in a.tasks.split(",") if t] if a.tasks else None,
+                          note=a.note or "")
+        signed = policies.sign(p, policies.load_private(Path(a.key)))
+    except (policies.PolicyError, OSError, ValueError) as e:
+        sys.exit(f"[policy] {e}")
+    code, body = _lab_http(a.cloud, token, "PUT", "/api/lab/policy", signed)
+    if code != 200:
+        sys.exit(f"[policy] the cloud refused it ({code}): {body}")
+    print("[policy] published " + policies.describe(p))
+    print(f"[policy] the lab agent {'received it' if body.get('pushed') else 'gets it when it connects'}")
 
 
 def cmd_ops(a):
@@ -235,6 +302,11 @@ def cmd_ops(a):
         print(f"{st['robot']}: {flag}" + (f" ({st['reason']})" if st.get("reason") else ""))
         print(f"  agent online: {st['online']}   robot ready: {st['ready']}   on duty: {st['on_duty']}   "
               f"paused: {st.get('paused')}   queue: {st['queue']}   last seen: {st['last_seen_s']} s ago")
+        if st.get("approval"):
+            mode = "AUTOMATIC (no ENABLE)" if st["approval"] == "auto" else st["approval"]
+            pv = st.get("policy_version")
+            print(f"  approval: {mode}" + (f"   signed policy: v{pv}" if pv else
+                                           ("   signed policy: NONE (no automatic runs)" if st["approval"] == "auto" else "")))
 
     if a.action == "status":
         show_status(call("GET", "/api/status"))
@@ -320,11 +392,22 @@ def main(argv=None):
                    help="Crow operators the agent reads each deal's terms from (comma-separated)")
     p.add_argument("--approval", choices=["on-site", "auto"], default="on-site",
                    help="on-site: the operator types ENABLE <code> for each job (default); auto: no ENABLE (D27)")
-    p.add_argument("--auto-buyers", help="auto: file with the allowed buyers' addresses, one per line")
-    p.add_argument("--auto-max-speed", type=int, default=75, help="auto: highest speed_factor accepted (default 75)")
-    p.add_argument("--auto-jobs-per-day", type=int, default=10, help="auto: most automatic runs per day (default 10)")
-    p.add_argument("--auto-warning-s", type=float, default=10, help="auto: warning before the arm starts (default 10 s)")
+    p.add_argument("--policy-key", help="auto: file with the administrator's public key (ed25519:...), D28")
     p.set_defaults(func=cmd_agent)
+    p = sub.add_parser("policy", help="the robot's signed policy for automatic runs (D28)")
+    p.add_argument("action", choices=["keygen", "set", "show"])
+    p.add_argument("--key", default="secrets/admin-policy.pem", help="keygen/set: the administrator's private key")
+    p.add_argument("--cloud", help="set/show: base URL of the job API")
+    p.add_argument("--robot", default="dobot_cr3a")
+    p.add_argument("--buyers", help="set: comma-separated 0x addresses allowed to run the robot without ENABLE")
+    p.add_argument("--max-speed", type=int, default=75)
+    p.add_argument("--jobs-per-day", type=int, default=10)
+    p.add_argument("--warning-s", type=int, default=10)
+    p.add_argument("--tasks", help="set: comma-separated task types allowed automatically (default: all)")
+    p.add_argument("--note", help="set: a short note kept in the policy")
+    p.add_argument("--policy-key", help="show: also check the signature with this public key file")
+    p.add_argument("--token-env", default="ROAAS_LAB_TOKEN")
+    p.set_defaults(func=cmd_policy)
     p = sub.add_parser("ops")
     p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline"])
     p.add_argument("job", nargs="?")

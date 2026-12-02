@@ -313,3 +313,44 @@ def test_paid_jobs_wait_while_paused_and_start_on_resume(cloud, agent):
         st = json.loads(call(cloud, "GET", "/api/status", key=None)[1])
         assert st["on_duty"] is False, st
         assert lab_call(cloud, "POST", "/api/lab/ops/open", {})[0] == 200
+
+
+def test_signed_policy_is_stored_and_passed_on(cloud, agent, tmp_path):
+    """D28: the administrator publishes a signed policy; the cloud keeps it, refuses older versions and other robots,
+    and hands it to the lab agent when it connects (the agent verifies the signature itself)."""
+    from roaas.core import policy as P
+    from websockets.sync.client import connect
+    key = tmp_path / "admin.pem"
+    P.keygen(key)
+    (tmp_path / "admin.pem.pub").write_text(P.public_line(P.load_private(key).public_key()))
+    env = dict(os.environ, ROAAS_LAB_TOKEN=LAB_TOKEN, PYTHONPATH=str(REPO / "provider"))
+
+    def policy(*args):
+        return subprocess.run([sys.executable, "-m", "roaas.cli", "policy", *args, "--cloud", cloud],
+                              capture_output=True, text=True, timeout=60, env=env)
+    assert "no policy in the cloud yet" in policy("show").stdout
+    r = policy("set", "--key", str(key), "--buyers", "0x" + "ab" * 20)
+    assert r.returncode == 0 and "published policy v1" in r.stdout, r.stdout + r.stderr
+    r = policy("set", "--key", str(key), "--buyers", "0x" + "ab" * 20, "--max-speed", "50")
+    assert "published policy v2" in r.stdout and "speed up to 50%" in r.stdout, r.stdout + r.stderr
+    r = policy("show", "--policy-key", str(tmp_path / "admin.pem.pub"))
+    assert "v2" in r.stdout and "signature: VALID" in r.stdout, r.stdout + r.stderr
+    priv = P.load_private(key)
+    old = P.sign(P.make("dobot_cr3a", 1, buyers=[], max_speed=100, jobs_per_day=10, warning_s=0), priv)
+    assert lab_call(cloud, "PUT", "/api/lab/policy", old)[0] == 409                       # no going back
+    other = P.sign(P.make("another_robot", 9, buyers=[], max_speed=10, jobs_per_day=1, warning_s=0), priv)
+    assert lab_call(cloud, "PUT", "/api/lab/policy", other)[0] == 400
+    assert call(cloud, "GET", "/api/lab/policy", key=None)[0] == 401                        # lab token only
+    ws_url = cloud.replace("http://", "ws://") + "/api/lab/ws"
+    with connect(ws_url, additional_headers={"Authorization": f"Bearer {LAB_TOKEN}"}) as ws:
+        ws.send(json.dumps({"type": "hello", "fresh": False,
+                            "status": {"robot": "dobot_cr3a", "ready": True, "on_duty": True, "busy": False}}))
+        got, t0 = None, time.time()
+        while time.time() - t0 < 3 and got is None:
+            try:
+                m = json.loads(ws.recv(timeout=0.3))
+            except TimeoutError:
+                continue
+            if m.get("type") == "policy":
+                got = m["signed"]
+    assert got is not None and P.verify(got, priv.public_key(), robot="dobot_cr3a")["version"] == 2

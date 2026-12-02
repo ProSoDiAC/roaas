@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import USER_AGENT, __version__
+from ..core import policy as policies
 from ..core.approval import Automatic, OnHold, OnSiteJobConsole, is_local_host
 from ..core.model import Cancelled, Deal, Declined, NotReady
 from ..core.packaging import build_delivery
@@ -89,7 +90,7 @@ class LabAgent:
                  robot_id: str = "dobot_cr3a", dashboard_port: int = 29999, feedback_port: int = 30004,
                  on_duty: bool = True, log: Callable[[str], None] = print,
                  fetch_terms: Optional[Callable[[dict], dict]] = None,
-                 operator_state: Optional[Callable[[], dict]] = None):
+                 operator_state: Optional[Callable[[], dict]] = None, policy_key=None):
         self.cloud = cloud.rstrip("/")
         self.ws_url = self.cloud.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/api/lab/ws"
         self.token, self.robot_info, self.host = token, robot_info, host
@@ -103,6 +104,13 @@ class LabAgent:
         self.current: Optional[str] = None      # the job being handled; the cloud fails a 'running' job that is not this
         self.fetch_terms = fetch_terms or crow_terms_fetcher()
         self.operator_state = operator_state or self._cloud_status
+        self.policy_key = policy_key                # the administrator's public key (D28); policies need it
+        self.policy_file = self.out_dir / "policy.json"
+        if isinstance(self.approval, Automatic) and policy_key is not None and self.policy_file.exists():
+            try:                                    # the last policy this lab PC accepted: no older one can replace it
+                self._accept_policy(json.loads(self.policy_file.read_text(encoding="utf-8")), "saved", save=False)
+            except ValueError as e:
+                self.log(f"[agent] saved policy unreadable: {e}")
         self.robot_lock = threading.Lock()      # one dashboard user at a time: probe or job
         self.stop = threading.Event()
         self._ws = None
@@ -126,7 +134,8 @@ class LabAgent:
 
     def status(self) -> dict:
         st = {"robot": self.adapter.robot_id, "agent_version": __version__, "on_duty": self.on_duty, "busy": self.busy,
-              "paused": False, "job_id": self.current}
+              "paused": False, "job_id": self.current, "approval": getattr(self.approval, "name", str(self.approval)),
+              "policy_version": self.approval.version if isinstance(self.approval, Automatic) else None}
         if self.busy or not self.robot_lock.acquire(blocking=False):
             return dict(st, busy=True, ready=False, reason="running a job")
         try:
@@ -135,7 +144,9 @@ class LabAgent:
             self.robot_lock.release()
         return dict(st, ready=p.ready, reason=p.reason, mode=p.mode)
 
-    def validate(self, order_text: str) -> dict:
+    def validate(self, order_text: str, quote: bool = True) -> dict:
+        """The lab's rules for an order. `quote`: also the automatic-mode rules a quote must meet (at job time the
+        policy decides instead, and a missing policy makes the job wait rather than refuses it)."""
         try:
             task, warnings = parse_task(order_text.encode("utf-8"))
         except TaskError as e:
@@ -146,12 +157,32 @@ class LabAgent:
         errors = pub.errors + [e for e in lab.errors if e not in pub.errors]
         if errors:
             return {"ok": False, "errors": errors, "warnings": warnings + pub.warnings}
-        if isinstance(self.approval, Automatic) and self.approval.speed_error(task):
-            return {"ok": False, "errors": [self.approval.speed_error(task)], "warnings": warnings + pub.warnings}
+        if quote and isinstance(self.approval, Automatic) and self.approval.quote_error(task):
+            return {"ok": False, "errors": [self.approval.quote_error(task)], "warnings": warnings + pub.warnings}
         est = self.adapter.estimate(task, self.robot_info)
         return {"ok": True, "errors": [], "warnings": warnings + pub.warnings,
                 "estimate": {"motion_s": est.motion_s, "motion_upper_s": est.motion_upper_s,
                              "recording_upper_s": est.recording_upper_s, "segments": est.segments}}
+
+    def _accept_policy(self, signed, source: str, save: bool = True) -> bool:
+        """Verify a signed policy (D28) and use it when it is newer than the one in use."""
+        if not isinstance(self.approval, Automatic):
+            return False
+        if self.policy_key is None:
+            self.log("[agent] policy ignored: no administrator public key (--policy-key)")
+            return False
+        try:
+            p = policies.verify(signed, self.policy_key, robot=self.adapter.robot_id, newer_than=self.approval.version)
+        except policies.PolicyError as e:
+            if "not newer" not in str(e):             # the same policy again is normal on every reconnect
+                self.log(f"[agent] policy from the {source} REFUSED: {e}")
+            return False
+        self.approval.apply(p)
+        if save:
+            self.policy_file.parent.mkdir(parents=True, exist_ok=True)
+            self.policy_file.write_text(policies.dumps(signed), encoding="utf-8")
+        self.log(f"[agent] {policies.describe(p)} (from the {source}, signature verified)")
+        return True
 
     def _cloud_status(self) -> dict:
         req = urllib.request.Request(self.cloud + "/api/status", headers={"User-Agent": USER_AGENT})
@@ -197,7 +228,7 @@ class LabAgent:
             task, _ = parse_task(raw)
         except TaskError as e:
             return self.event(jid, "declined", "order does not parse: " + "; ".join(e.errors))
-        v = self.validate(job["scope"]["orderText"])
+        v = self.validate(job["scope"]["orderText"], quote=False)
         if not v["ok"]:
             return self.event(jid, "declined", "rejected by the lab's limits: " + "; ".join(v["errors"]))
 
@@ -222,6 +253,9 @@ class LabAgent:
             b = t.get("buyer")
             buyer = b if isinstance(b, str) else (b or {}).get("address", "")       # from Crow's terms, not the cloud
             refused = auto.refuse(task, buyer)
+            if refused and refused[0] == "hold":
+                self.seen.discard(jid)                    # sent again with the policy, or on resume
+                return self.event(jid, "awaiting_approval", f"on hold: {refused[1]}")
             if refused:
                 return self.event(jid, *refused)
             hold = self._hold_reason()
@@ -353,6 +387,9 @@ class LabAgent:
         if m.get("type") == "validate":
             r = self.validate(str(m.get("order_text", "")))
             self.send(dict(r, type="validate_result", id=m.get("id")))
+        elif m.get("type") == "policy":
+            if self._accept_policy(m.get("signed"), "cloud"):
+                self.send({"type": "status", "status": self.status()})
         elif m.get("type") == "job":
             job = m["job"]
             if job["id"] in self.seen and not m.get("retry"):

@@ -104,43 +104,48 @@ class OnHold(RuntimeError):
 
 
 class Automatic:
-    """Automatic approval (decision D27): no ENABLE at the arm. The operator's per-job check is replaced by rules the
-    lab agent applies to every job before anything starts, plus the operator's on-duty and pause switches:
+    """Automatic approval (decisions D27, D28): no ENABLE at the arm. The operator's per-job check is replaced by the
+    robot's signed policy (roaas.core.policy), which the lab agent receives from the cloud and verifies with the
+    administrator's public key, and by the operator's on-duty and pause switches:
 
-    - the buyer (read from the deal's terms on Crow) must be on the lab's list;
-    - the order's speed_factor may not exceed `max_speed` (refused at quote time too, never clamped);
-    - at most `jobs_per_day` automatic runs per local day, counted in `counter_file`;
-    - the operator must be on duty and not paused, checked before the warning and again after it;
-    - a warning of `warning_s` seconds is shown on the lab PC before the arm is enabled.
+    - the buyer (read from the deal's terms on Crow) must be listed in the policy;
+    - the task type must be allowed by the policy (all types when it names none);
+    - the order's speed_factor may not exceed the policy's (refused at quote time too, never clamped);
+    - at most the policy's runs per local day, counted in `counter_file` on the lab PC;
+    - the operator must be on duty and not paused (checked by the agent before the warning and after it);
+    - a warning of the policy's length is shown on the lab PC before the arm is enabled.
+
+    Without a verified policy nothing runs automatically and automatic quotes are refused.
     """
     name = "auto"
 
-    def __init__(self, *, buyers, counter_file, max_speed: int = 75, jobs_per_day: int = 10, warning_s: float = 10,
-                 show: Callable[[str], None] = print, sleep: Callable[[float], None] = None):
+    def __init__(self, *, counter_file, show: Callable[[str], None] = print, sleep: Callable[[float], None] = None):
         import time as _time
-        self.buyers = {b.strip().lower() for b in buyers if b.strip()}
-        self.counter_file, self.max_speed, self.jobs_per_day = counter_file, int(max_speed), int(jobs_per_day)
-        self.warning_s, self._show, self._sleep = float(warning_s), show, sleep or _time.sleep
+        self.counter_file, self._show, self._sleep = counter_file, show, sleep or _time.sleep
+        self.policy: dict = None
 
-    @staticmethod
-    def load_buyers(path) -> list:
-        """One 0x address per line; blank lines and # comments are ignored. Raises on anything else."""
-        import re
-        from pathlib import Path
-        out = []
-        for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
-            line = line.split("#", 1)[0].strip()
-            if not line:
-                continue
-            if not re.fullmatch(r"0x[0-9a-fA-F]{40}", line):
-                raise ValueError(f"{path}, line {n}: not an address (0x and 40 hex characters)")
-            out.append(line)
-        return out
+    def apply(self, policy: dict) -> None:
+        """Use a policy the agent has already verified (roaas.core.policy.verify)."""
+        self.policy = policy
 
-    def speed_error(self, task) -> str:
+    @property
+    def version(self) -> int:
+        return int(self.policy["version"]) if self.policy else 0
+
+    def _auto(self) -> dict:
+        return self.policy["auto"]
+
+    def quote_error(self, task) -> str:
+        """Why a quote for this task is refused in automatic mode ('' when it may be quoted)."""
+        if not self.policy:
+            return "automatic runs are off: this robot has no signed policy yet"
+        a = self._auto()
+        if "tasks" in a and task.task not in a["tasks"]:
+            return f"task {task.task} is not offered for automatic runs on this robot"
         speed = int(task.params.get("speed_factor", 100))
-        return (f"speed_factor {speed} is above the lab's limit for automatic runs ({self.max_speed})"
-                if speed > self.max_speed else "")
+        if speed > a["max_speed"]:
+            return f"speed_factor {speed} is above the lab's limit for automatic runs ({a['max_speed']})"
+        return ""
 
     def _counts(self) -> dict:
         import json
@@ -164,18 +169,22 @@ class Automatic:
         self.counter_file.write_text(json.dumps(c), encoding="utf-8")
 
     def refuse(self, task, buyer: str):
-        """(state, detail) when this job may not run automatically, or None."""
-        if not buyer or buyer.lower() not in self.buyers:
-            return "declined", f"automatic mode: buyer {buyer or '?'} is not on the lab's list"
-        if self.speed_error(task):
-            return "declined", "automatic mode: " + self.speed_error(task)
-        if self.runs_today() >= self.jobs_per_day:
-            return "failed", (f"automatic mode: {self.jobs_per_day} runs already today; "
-                              "`roaas ops retry` tomorrow, or raise --auto-jobs-per-day")
+        """(state, detail) when this job may not run automatically now, or None. State "hold" means: wait."""
+        if not self.policy:
+            return "hold", "no signed policy yet for automatic runs"
+        if not buyer or buyer.lower() not in self._auto()["buyers"]:
+            return "declined", f"automatic mode: buyer {buyer or '?'} is not in the robot's policy"
+        err = self.quote_error(task)
+        if err:
+            return "declined", "automatic mode: " + err
+        if self.runs_today() >= self._auto()["jobs_per_day"]:
+            return "failed", (f"automatic mode: {self._auto()['jobs_per_day']} runs already today; "
+                              "`roaas ops retry` tomorrow, or raise the limit in the policy")
         return None
 
     def request(self, program_text: str, host: str) -> bool:
+        w = self._auto()["warning_s"]
         self._show("\n  ######## AUTOMATIC RUN: the arm starts in %d s ########\n%s\n"
-                   "  To stop it: emergency stop, or `roaas ops pause` now." % (self.warning_s, program_text))
-        self._sleep(self.warning_s)
+                   "  To stop it: emergency stop, or `roaas ops pause` now." % (w, program_text))
+        self._sleep(w)
         return True

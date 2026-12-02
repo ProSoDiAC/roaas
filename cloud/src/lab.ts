@@ -98,7 +98,8 @@ export class Lab extends DurableObject<Env> {
     const reason = !online ? 'lab agent not connected' : paused ? 'paused by the operator'
       : !onDuty ? 'operator off duty' : (st.reason ?? '');
     return { robot: this.env.ROBOT_ID, online, accepting, ready: !!st.ready, on_duty: onDuty, paused, busy: !!st.busy,
-             reason, queue: this.queueLength(), last_seen_s: raw ? Math.round(age / 1000) : null };
+             reason, queue: this.queueLength(), last_seen_s: raw ? Math.round(age / 1000) : null,
+             approval: st.approval ?? null, policy_version: st.policy_version ?? null };
   }
 
   private askLab(msg: Json): Promise<Json> {
@@ -186,6 +187,7 @@ export class Lab extends DurableObject<Env> {
       }
       m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(telemetry|episode)$/);
       if (m && req.method === 'PUT') return m[2] === 'telemetry' ? this.putTelemetry(m[1]!, req) : this.putEpisode(m[1]!, req, url.origin);
+      if (p === '/lab/policy') return req.method === 'PUT' ? this.putPolicy(req) : this.getPolicy();
       const op = p.match(/^\/lab\/ops\/(open|close|pause|resume)$/);
       if (op && req.method === 'POST') return this.operator(op[1]!);
       m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(retry|decline)$/);
@@ -311,6 +313,32 @@ export class Lab extends DurableObject<Env> {
   }
 
   // ------------------------------------------------------------------ operator commands (roaas ops ...)
+  // ------------------------------------------------------------------ the robot's signed policy (D28)
+  // Stored and passed on, never trusted: the lab agent verifies the administrator's Ed25519 signature itself. The
+  // checks here only refuse obvious mistakes (another robot, an older version) before they reach the lab.
+  private getPolicy(): Response {
+    const text = this.kvGet('policy');
+    return text ? new Response(text, { headers: { 'content-type': 'application/json' } }) : json({ error: 'no policy yet' }, 404);
+  }
+
+  private async putPolicy(req: Request): Promise<Response> {
+    const text = await req.text();
+    if (text.length > 64_000) return json({ error: 'policy too large' }, 413);
+    let signed: Json;
+    try { signed = JSON.parse(text); } catch { return json({ error: 'not JSON' }, 400); }
+    const p = signed?.policy;
+    if (!p || p.schema !== 'roaas-policy/1' || typeof signed.signature !== 'string' || typeof signed.key !== 'string') return json({ error: 'not a signed roaas-policy/1' }, 400);
+    if (p.robot !== this.env.ROBOT_ID) return json({ error: `policy for ${String(p.robot).slice(0, 40)}, this is ${this.env.ROBOT_ID}` }, 400);
+    const old = this.kvGet('policy');
+    const oldVersion = old ? Number(JSON.parse(old).policy?.version ?? 0) : 0;
+    if (!Number.isSafeInteger(p.version) || p.version <= oldVersion) return json({ error: `version must be above ${oldVersion}` }, 409);
+    this.kvSet('policy', text);
+    const ws = this.agent();
+    ws?.send(JSON.stringify({ type: 'policy', signed }));
+    this.pushPending(this.kvGet('origin') ?? '');           // jobs on hold for want of a policy may now run
+    return json({ ok: true, version: p.version, pushed: ws !== undefined });
+  }
+
   private operator(action: string): Response {
     if (action === 'open' || action === 'close') this.kvSet('on_duty', action === 'open' ? '1' : '0');
     else this.kvSet('paused', action === 'pause' ? '1' : '0');
@@ -359,6 +387,8 @@ export class Lab extends DurableObject<Env> {
       if (m.type === 'hello') {
         // The agent's on-duty flag counts only when it starts (`fresh`); a reconnect keeps the operator's open/close.
         if (m.fresh !== false) this.kvSet('on_duty', m.status?.on_duty === false ? '0' : '1');
+        const policy = this.kvGet('policy');
+        if (policy) ws.send(JSON.stringify({ type: 'policy', signed: JSON.parse(policy) }));
         const current = typeof m.status?.job_id === 'string' ? m.status.job_id : null;
         for (const r of this.sql.exec(`SELECT id FROM jobs WHERE state = 'running'`).toArray()) {
           if (r.id === current) continue;                // the same agent, reconnected mid-run: the job goes on

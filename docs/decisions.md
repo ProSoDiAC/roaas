@@ -286,7 +286,7 @@ covers them.
 **D27. Automatic runs on the real arm, without ENABLE, with access by credentials.** The user, who wrote the
 project brief, revised its rule that every real job needs the operator's confirmation (D5). The on-site
 `ENABLE <code>` stays available and is still the default (`--approval on-site`); automatic mode is chosen when
-the agent starts: `roaas agent --live --approval auto --auto-buyers <file>`.
+the agent starts: `roaas agent --live --approval auto --policy-key <administrator's public key>`.
 
 **Who can order.** Two independent gates:
 
@@ -296,12 +296,14 @@ the agent starts: `roaas agent --live --approval auto --auto-buyers <file>`.
   Crow's buyer (Rafa) and one for the lab's future site; they are in `secrets/quote-credentials.json`, never in
   the repository. Without a credential, or with a wrong one, the adapter answers 401: verified on Crow's
   simulator, where a deal with the right credential ends Released.
-- **The lab's own list of buyers.** The agent reads the buyer from the deal's terms on Crow (not from our
-  cloud) and runs automatically only for an address listed in a file kept on the lab PC (`--auto-buyers`). Any
-  other buyer is declined before anything moves. If a credential leaks, or the adapter is misconfigured, a
-  stranger still cannot run the arm.
+- **The robot's own list of buyers.** The agent reads the buyer from the deal's terms on Crow (not from our
+  cloud) and runs automatically only for an address listed in the robot's **signed policy** (D28; first drafted
+  as a file on the lab PC, replaced by D28 before any deployment). Any other buyer is declined before anything
+  moves. If a credential leaks, or the adapter is misconfigured, a stranger still cannot run the arm.
 
 **Limits of an automatic run** (the user's parameters):
+
+These limits travel in the signed policy (D28); the values chosen are:
 
 | Limit | Value | Enforced |
 |---|---|---|
@@ -334,5 +336,35 @@ secrets (the repository is public). They are not set yet.
 Until both are in place, the pause switch is the only protection while someone is in the cell. The CR3A's
 collision detection is a last resort, not a safeguard. The first real ROaaS job (phase 8) runs in automatic mode
 with the user watching at the arm.
+
+**D28. Each robot's rules are a signed policy in the cloud; the lab PC keeps only the administrator's public
+key.** With more robots, each with its own task types and limits, a file on every lab PC does not scale. Keeping
+the rules in the cloud's database alone would let anyone who controls the cloud add a buyer and move an arm. So
+the rules live in the cloud but only the administrator can write them:
+
+- **The policy** (`roaas-policy/1`) names the robot, a version, and its `auto` rules: buyers, highest speed, runs
+  a day, warning length, and optionally the task types allowed automatically. It is kept in the robot's Durable
+  Object.
+- **The signature:** the administrator signs it with an **Ed25519** key that never leaves the administrator's
+  computer (`secrets/admin-policy.pem`, git-ignored). The signature covers the canonical JSON of the policy.
+- **On the lab PC** (mini PC, Raspberry Pi or any other) the agent keeps only the administrator's **public key**
+  (`--policy-key`). It applies a policy only when the signature verifies, the robot is its own, and the version
+  is higher than the last one it accepted. The last accepted policy is saved on the lab PC, so an older one, for
+  example one still listing a removed buyer, cannot be served again, even after a restart.
+- **What the cloud can and cannot do:** it stores policies and hands them on. It refuses another robot's policy
+  and older versions, but it cannot forge or change one. If it withholds an update, the lab keeps the last one.
+- **Without a valid policy, nothing runs automatically:** automatic quotes are refused, and funded jobs wait.
+  They start when a policy arrives or the operator resumes.
+- **The administrator's commands:** `roaas policy keygen` (once), `roaas policy set --cloud … --buyers …`
+  (signs the next version and publishes it), `roaas policy show`.
+- **Replacing a lab PC:** install the agent and give it the administrator's public key and the lab token. The
+  robot's signing key is either moved to the new PC or replaced; a new one changes the fingerprint, so the Crow
+  templates are rebuilt and sent again.
+- **Losing the administrator's key:** generate a new one, update the public key on every lab PC, and publish the
+  policies again.
+- **Verified:**
+  - another key, an edited policy, another robot, an older version and a missing policy are all refused or held;
+  - in the cloud, publishing, version order, robot check, lab-token access and delivery to the agent work;
+  - 98 tests on Python 3.14, 87 on 3.9.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.

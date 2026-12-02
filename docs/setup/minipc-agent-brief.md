@@ -165,8 +165,8 @@ roaas agent --cloud <URL> --robot-info <KIT>\robot_info_cr3a.json --host 192.168
 - `--keys-dir <KIT>\keys` **reads** the lab key so that the fingerprint stays the same. The agent writes
   nothing in `<KIT>`.
 
-**4c. Automatic mode (D27), only when the person decides to use it.** The person creates `C:\roaas\auto_buyers.txt`
-with the allowed buyers' addresses, one per line, and starts the agent with the command in `C:\roaas\docs\OPERATOR.md`,
-section "Automatic mode". You may check the file's format (`0x` and 40 hex characters per line); never add an
-address yourself.
+**4c. Automatic mode (D27, D28), only when the person decides to use it.** The person copies the administrator's
+public key file to `C:\roaas\admin-policy.pub` (one line, `ed25519:...`) and starts the agent with the command in
+`C:\roaas\docs\OPERATOR.md`, section "Automatic mode". The robot's rules come signed from the cloud; you may run
+`roaas ops status` to show the policy's version. Never create, edit or replace the public key file yourself.
 

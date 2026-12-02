@@ -88,27 +88,41 @@ Run `roaas ops close`, then Ctrl+C in window 1. With the agent stopped, Crow quo
 - **Emergency.** The emergency stop always comes first. The software leaves the robot disabled at the end of
   every run and on every error.
 
-## Automatic mode (D27)
+## Automatic mode (D27, D28)
 
-Start the agent with the automatic options instead of the command in "Start of a session". The buyers' file is
-kept on the lab PC only, one address per line (`#` starts a comment):
+The rules for automatic runs are the robot's **signed policy**: buyers allowed, highest speed, runs a day,
+warning length. The administrator publishes it from their own computer, and the lab PC checks the signature with
+the administrator's public key, which is the only thing it needs to keep:
 
 ```powershell
 roaas agent --cloud <cloud> --robot-info C:\dobot_kit\robot_info_cr3a.json --host 192.168.5.1 --live `
-    --approval auto --auto-buyers C:\roaas\auto_buyers.txt --keys-dir C:\dobot_kit\keys --out C:\roaas\episodes
+    --approval auto --policy-key C:\roaas\admin-policy.pub --keys-dir C:\dobot_kit\keys --out C:\roaas\episodes
 ```
 
-The agent prints the limits it applies: speed up to 75%, at most 10 runs a day, a 10 s warning. Options
-`--auto-max-speed`, `--auto-jobs-per-day` and `--auto-warning-s` change them.
+The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1 buyer(s), speed up to 75%, at most
+10 runs a day, 10 s warning`. `roaas ops status` shows `approval: AUTOMATIC` and the policy's version.
 
 - **Before anyone enters the cell: `roaas ops pause`.** While paused or off duty, funded jobs wait in the cloud;
   `roaas ops resume` (or `open`) sends them.
-- **Each run shows a warning** with the program, 10 s before the arm is enabled. A pause typed during the warning
-  still stops it, and nothing will have moved. The emergency stop always works.
-- **A job is declined, never run,** if its buyer is not in the file, or if its speed is above the limit. Above
-  the daily limit it fails and can be retried the next day with `roaas ops retry`.
+- **Each run shows a warning** with the program before the arm is enabled. A pause typed during the warning still
+  stops it, and nothing will have moved. The emergency stop always works.
+- **A job is declined, never run,** if its buyer is not in the policy, or its speed or task type is not allowed.
+  Above the daily limit it fails and can be retried the next day with `roaas ops retry`.
+- **No policy, or none signed by the administrator:** nothing runs automatically; funded jobs wait.
 - **Ctrl+C in the agent window stops the agent, not the switches.** When it starts again, jobs that never reached
   the robot are sent again and may start. Pause first if you do not want that.
 - **Still missing (D27):** the camera and the university safety office's approval. Until then the pause switch is
   the only protection while someone is in the cell.
+
+### Changing the rules (administrator, on the Mac)
+
+```bash
+cd ~/dev/roaas
+export ROAAS_LAB_TOKEN=...            # the lab token
+PYTHONPATH=provider provider/.venv/bin/python -m roaas.cli policy set --cloud <cloud> --key secrets/admin-policy.pem \
+    --buyers 0x...,0x... --max-speed 75 --jobs-per-day 10 --warning-s 10
+PYTHONPATH=provider provider/.venv/bin/python -m roaas.cli policy show --cloud <cloud> --policy-key secrets/admin-policy.pem.pub
+```
+
+Each `set` publishes the next version; the agent picks it up at once if connected, or when it connects.
 

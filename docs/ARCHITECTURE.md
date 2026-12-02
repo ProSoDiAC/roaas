@@ -139,7 +139,7 @@ class RobotAdapter(Protocol):
 | Policy | Behaviour | When |
 |---|---|---|
 | `on-site` | Prints the job and its program; the operator types `ENABLE <job code>` at the mini PC console, or `DECLINE`, or leaves it waiting (D21) | Default |
-| `auto` | No ENABLE (D27): buyer on the lab's list (read from Crow's terms), speed ≤ 75%, ≤ 10 runs a day, operator on duty and not paused (checked before and after a 10 s warning). Quotes need a credential at Crow's adapter (`quoteAuth`). The camera check is not there yet | Chosen 2026-12-02 |
+| `auto` | No ENABLE (D27). Rules from the robot's policy, kept in the cloud and signed by the administrator; the lab PC verifies it with the administrator's public key (D28): buyer listed (read from Crow's terms), speed ≤ 75%, ≤ 10 runs a day, task types. The operator must be on duty and not paused (checked before and after a 10 s warning). Quotes need a credential at Crow's adapter (`quoteAuth`). The camera check is not there yet | Chosen 2026-12-02 |
 | `never` | Dry run: validates and plans, never moves | Tests, demos |
 
 The recorder starts **after** approval, with a 0.5 s pre-roll, so that the operator's waiting time is no

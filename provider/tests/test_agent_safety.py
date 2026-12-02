@@ -204,15 +204,23 @@ def test_every_http_request_names_roaas():
     assert roaas.USER_AGENT.startswith("roaas/") and "Python-urllib" not in roaas.USER_AGENT
 
 
-# ------------------------------------------------------------------------------------------------ automatic mode (D27)
+# ------------------------------------------------------------------------------------------------ automatic mode (D27, D28)
 BUYER = "0x" + "ab" * 20
 ORDER_75 = encode_task("dobot_cr3a", "joint_waypoints", "agent-auto-001", "1a2b3c4d5e6f708192a3b4c5d6e7f801",
                        {"speed_factor": 75, "waypoints": [[4, -4, 8, 8, -8, 16]]}, issued_at_utc="2026-12-02T00:00:00Z")
 
 
+def policy_dict(version=1, **kw):
+    from roaas.core import policy as P
+    args = dict(buyers=[BUYER], max_speed=75, jobs_per_day=10, warning_s=0)
+    args.update(kw)
+    return P.make("dobot_cr3a", version, **args)
+
+
 def auto(tmp_path, **kw):
-    return approval.Automatic(buyers=kw.pop("buyers", [BUYER]), counter_file=tmp_path / "state" / "auto-runs.json",
-                              warning_s=0, show=lambda s: None, **kw)
+    pol = approval.Automatic(counter_file=tmp_path / "state" / "auto-runs.json", show=lambda s: None)
+    pol.apply(policy_dict(**kw))
+    return pol
 
 
 def test_auto_runs_a_listed_buyers_job_without_enable(fake_robot, robot_info, signer, tmp_path):
@@ -224,21 +232,39 @@ def test_auto_runs_a_listed_buyers_job_without_enable(fake_robot, robot_info, si
     assert len(uploads) == 2 and pol.runs_today() == 1
 
 
-def test_auto_declines_unlisted_buyers_and_fast_orders(fake_robot, robot_info, signer, tmp_path):
+def test_auto_declines_unlisted_buyers_fast_orders_and_other_tasks(fake_robot, robot_info, signer, tmp_path):
     a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path), buyer="0x" + "cd" * 20)
     a.run_job(job(order=ORDER_75))
-    assert states(sent)[-1][0] == "declined" and "not on the lab's list" in states(sent)[-1][1]
+    assert states(sent)[-1][0] == "declined" and "not in the robot's policy" in states(sent)[-1][1]
     a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path), buyer=BUYER)
     a.run_job(job(order=ORDER))                                          # speed_factor 100
     assert states(sent)[-1][0] == "declined" and "above the lab's limit for automatic runs (75)" in states(sent)[-1][1]
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path, tasks=["repeatability"]),
+                                  buyer=BUYER)
+    a.run_job(job(order=ORDER_75))
+    assert states(sent)[-1][0] == "declined" and "not offered for automatic runs" in states(sent)[-1][1]
     assert uploads == [] and not (tmp_path / "state").exists()
 
 
-def test_auto_refuses_fast_orders_at_quote_time(fake_robot, robot_info, signer, tmp_path):
-    a, _, _ = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path, max_speed=75))
+def test_auto_refuses_at_quote_time(fake_robot, robot_info, signer, tmp_path):
+    a, _, _ = make_agent(fake_robot, robot_info, signer, tmp_path, policy=auto(tmp_path))
     assert a.validate(ORDER_75.decode())["ok"] is True
     v = a.validate(ORDER.decode())
     assert v["ok"] is False and v["errors"] == ["speed_factor 100 is above the lab's limit for automatic runs (75)"]
+    empty = approval.Automatic(counter_file=tmp_path / "x.json", show=lambda s: None)       # no signed policy yet
+    a, _, _ = make_agent(fake_robot, robot_info, signer, tmp_path, policy=empty)
+    v = a.validate(ORDER_75.decode())
+    assert v["ok"] is False and "no signed policy" in v["errors"][0]
+
+
+def test_auto_without_a_policy_holds_jobs(fake_robot, robot_info, signer, tmp_path):
+    empty = approval.Automatic(counter_file=tmp_path / "x.json", show=lambda s: None)
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=empty, buyer=BUYER)
+    j = job(order=ORDER_75)
+    a.seen.add(j["id"])
+    a.run_job(j)
+    assert states(sent)[-1] == ("awaiting_approval", "on hold: no signed policy yet for automatic runs")
+    assert j["id"] not in a.seen and uploads == []
 
 
 def test_auto_daily_cap(fake_robot, robot_info, signer, tmp_path):
@@ -278,22 +304,31 @@ def test_auto_pause_during_the_warning_wins(fake_robot, robot_info, signer, tmp_
     assert list((tmp_path / "ep").iterdir()) == []                       # the recorder never started
 
 
-def test_auto_buyers_file(tmp_path):
-    f = tmp_path / "buyers.txt"
-    f.write_text("# Crow's buyer agent\n" + BUYER + "\n\n")
-    assert approval.Automatic.load_buyers(f) == [BUYER]
-    f.write_text("not-an-address\n")
-    with pytest.raises(ValueError):
-        approval.Automatic.load_buyers(f)
+def test_agent_accepts_only_policies_signed_by_the_administrator(fake_robot, robot_info, signer, tmp_path):
+    from roaas.core import policy as P
+    admin = P.load_private(tmp_path / "admin.pem") if P.keygen(tmp_path / "admin.pem") else None
+    intruder = P.load_private(tmp_path / "x.pem") if P.keygen(tmp_path / "x.pem") else None
+    empty = approval.Automatic(counter_file=tmp_path / "ep" / "auto-runs.json", show=lambda s: None)
+    a, sent, _ = make_agent(fake_robot, robot_info, signer, tmp_path / "ep", policy=empty, buyer=BUYER)
+    a.policy_key = admin.public_key()
+    a._handle({"type": "policy", "signed": P.sign(policy_dict(version=1), intruder)})
+    assert empty.version == 0                                            # the cloud cannot write the rules
+    a._handle({"type": "policy", "signed": P.sign(policy_dict(version=2), admin)})
+    assert empty.version == 2 and (tmp_path / "ep" / "policy.json").exists()
+    a._handle({"type": "policy", "signed": P.sign(policy_dict(version=1, max_speed=100), admin)})
+    assert empty.version == 2                                            # an older policy cannot come back
+    # a new agent process on the same lab PC starts from the saved policy, so the old one stays refused
+    restarted = approval.Automatic(counter_file=tmp_path / "ep" / "auto-runs.json", show=lambda s: None)
+    b = LabAgent(cloud="http://127.0.0.1:9", token="t", robot_info=robot_info, host="127.0.0.1", approval=restarted,
+                 signer=signer, out_dir=tmp_path / "ep", log=lambda s: None, policy_key=admin.public_key(),
+                 fetch_terms=lambda j: {}, operator_state=lambda: {}, **fake_robot.ports)
+    assert restarted.version == 2 and b.status()["policy_version"] == 2
 
 
-@pytest.mark.parametrize("extra, message", [
-    ([], "needs --auto-buyers"),
-    (["--auto-buyers", "missing.txt"], "--auto-buyers:"),
-])
-def test_auto_mode_needs_a_buyers_list(extra, message, tmp_path):
-    r = subprocess.run([sys.executable, "-m", "roaas.cli", "agent", "--cloud", "https://example.invalid", "--robot-info",
-                        str(KIT / "lab_limits_cr3a.json"), "--approval", "auto", *extra], cwd=tmp_path,
-                       capture_output=True, text=True, timeout=60,
-                       env=dict(os.environ, ROAAS_LAB_TOKEN="x", PYTHONPATH=str(REPO / "provider")))
-    assert r.returncode != 0 and message in r.stderr, r.stdout + r.stderr
+def test_auto_mode_needs_the_administrator_key(tmp_path):
+    for extra, message in (([], "needs --policy-key"), (["--policy-key", "missing.pub"], "--policy-key:")):
+        r = subprocess.run([sys.executable, "-m", "roaas.cli", "agent", "--cloud", "https://example.invalid",
+                            "--robot-info", str(KIT / "lab_limits_cr3a.json"), "--approval", "auto", *extra],
+                           cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, ROAAS_LAB_TOKEN="x", PYTHONPATH=str(REPO / "provider")))
+        assert r.returncode != 0 and message in r.stderr, r.stdout + r.stderr
