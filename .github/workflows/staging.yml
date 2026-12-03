@@ -1,0 +1,112 @@
+# Deploys the staging pair (decision D34): a copy of the job API (`roaas-staging`, staging/wrangler.jsonc) and a second
+# Crow seller Worker (`roaas-seller-staging`) with the rehearsal terms of staging/crow/ (simulator runs only, pinned to a
+# test signing key). scripts/staging_e2e.py then runs a whole deal on Sepolia with the fake robot, from a test computer.
+# Production (deploy.yml, seller-worker.yml) is untouched: other Workers, other secrets, another selling key.
+#
+# Run by hand only: Actions -> "Staging" -> Run workflow, type DEPLOY STAGING.
+#   - make_key, the first time only: makes the staging selling key in memory if the Worker has none; its address is
+#     printed and becomes the payout address. Then set the repository variable STAGING_SELLER_PAYOUT to it.
+#   - Run again after a change to cloud/, staging/ or the Crow pins, to keep staging in step.
+#
+# Repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (as deploy.yml), and the staging credentials, made
+# for staging only (never production values): STAGING_ADAPTER_KEY, STAGING_LAB_TOKEN, STAGING_QUOTE_CREDENTIALS,
+# STAGING_INBOX_APPROVERS. Repository variables: SELLER_OWNER (the same owner address as production: its signature
+# exports a Worker's journal), STAGING_SELLER_PAYOUT (after the first run).
+name: Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY STAGING"
+        required: true
+        type: string
+      make_key:
+        description: "First run only: make the staging selling key if the Worker has none"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+env:
+  STAGING_API: https://roaas-staging.roaas-cloud.workers.dev
+  CROW_COMMIT: 17ab3bcfaf8402906392ce4e691022dbf1f4eb3e     # as seller-worker.yml
+  WORKER_SHA256: 29a850e676e977b7a6fc9c3edec3ffe4379cb5f29649a1b4bc4246fcc916d052
+  WRANGLER: wrangler@4.151.3
+  CROW_OPERATORS: https://api.crow.direct,https://api2.crow.direct
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  job-api:
+    if: github.repository == 'matteopiccadaci/roaas' && inputs.confirm == 'DEPLOY STAGING'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - name: Type-check the Worker
+        run: cd cloud && npm ci && npx tsc --noEmit -p .
+      - name: Deploy roaas-staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: cd cloud && npx wrangler deploy --config ../staging/wrangler.jsonc
+      - name: Its secrets, on standard input only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ADAPTER_KEY: ${{ secrets.STAGING_ADAPTER_KEY }}
+          LAB_TOKEN: ${{ secrets.STAGING_LAB_TOKEN }}
+        run: |
+          test -n "$ADAPTER_KEY" && test -n "$LAB_TOKEN" || { echo "STAGING_ADAPTER_KEY or STAGING_LAB_TOKEN is not set"; exit 1; }
+          node -e 'process.stdout.write(JSON.stringify({ ADAPTER_KEY: process.env.ADAPTER_KEY, LAB_TOKEN: process.env.LAB_TOKEN }))' \
+            | (cd cloud && npx wrangler secret bulk --config ../staging/wrangler.jsonc)
+      - name: Check its status page
+        run: curl -fsS -A "roaas-deploy/1" "$STAGING_API/api/status"
+
+  seller:
+    needs: job-api
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+      - name: Crow at the pinned commit
+        uses: actions/checkout@v5
+        with:
+          repository: rafaeldavid/crow
+          ref: ${{ env.CROW_COMMIT }}
+          path: .crow-src
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.x"
+      - name: Build Crow (its examples import the built packages)
+        run: |
+          corepack enable
+          cd .crow-src && corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - name: Deploy roaas-seller-staging (and, the first time, make its selling key)
+        env:
+          CROW_SRC: ${{ github.workspace }}/.crow-src
+          SELLER_HOST: roaas-seller-staging.roaas-cloud.workers.dev
+          SELLER_NAME: roaas-cr3a-staging
+          SELLER_CONFIG: staging/crow/seller.json
+          SELLER_OWNER: ${{ vars.SELLER_OWNER }}
+          SELLER_PAYOUT: ${{ vars.STAGING_SELLER_PAYOUT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ROAAS_JOB_API_KEY: ${{ secrets.STAGING_ADAPTER_KEY }}
+          QUOTE_CREDENTIALS: ${{ secrets.STAGING_QUOTE_CREDENTIALS }}
+          INBOX_APPROVERS: ${{ secrets.STAGING_INBOX_APPROVERS }}
+        run: node scripts/seller-worker/deploy.mts "$RUNNER_TEMP/seller" ${{ inputs.make_key && '--make-key' || '' }}

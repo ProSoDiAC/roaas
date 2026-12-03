@@ -1,0 +1,55 @@
+# Staging: whole deals on Sepolia with the fake robot (D34)
+
+A copy of the service that sells runs of the **fake robot** on Crow's real test network (Sepolia), so that a whole
+deal can be tested from any computer, without the lab, the lab PC or the arm. Production is untouched.
+
+| Piece | Address | What it is |
+| --- | --- | --- |
+| Job API | `https://roaas-staging.roaas-cloud.workers.dev` | The job API's own code (`cloud/`), configured by `staging/wrangler.jsonc` |
+| Seller Worker | `https://roaas-seller-staging.roaas-cloud.workers.dev` | Crow's seller Worker (as D33), configured by `staging/crow/` |
+| Card | `https://roaas-seller-staging.roaas-cloud.workers.dev/agent.json` | What a buyer reads |
+| Agent + fake robot | the test computer | `roaas agent` without `--live`, and the lab kit's `fake_dobot.py` |
+
+The terms in `staging/crow/` accept **only** a simulator run (`recorder.simulator` true), signed by a test key, so a
+staging deal can never be mistaken for a real run, and the lab's agent declines it.
+
+## Setting it up (done on 2026-12-03)
+
+1. **The test signing key**, on the test computer, never on the lab PC:
+   ```bash
+   PYTHONPATH=provider provider/.venv/bin/python -c "from roaas.robots.dobot_cr3a.kit import signers as s; import sys; \
+     print(s.fingerprint(s.make_signer('software', sys.argv[1]).public_key()))" ~/dev/roaas/secrets/staging/keys
+   ```
+2. **The staging terms**, pinned to that key's fingerprint, then commit them:
+   ```bash
+   PYTHONPATH=provider python3 -m roaas.cli offers build --fingerprint <fp> \
+     --job-api https://roaas-staging.roaas-cloud.workers.dev --out staging/crow --rehearsal --pricing crow/pricing.json
+   ```
+3. **Four credentials,** random and for staging only, as repository secrets (`gh secret set NAME`, value on standard
+   input): `STAGING_ADAPTER_KEY`, `STAGING_LAB_TOKEN`, `STAGING_QUOTE_CREDENTIALS`, `STAGING_INBOX_APPROVERS`. The
+   test computer keeps a copy in `~/dev/roaas/secrets/staging.json` (mode 600; the test reads the lab token and the
+   approval credential from it).
+4. **Deploy:** Actions → **Staging** → Run workflow, type `DEPLOY STAGING`, tick `make_key` the first time. The log
+   prints the staging selling address; set the repository variable `STAGING_SELLER_PAYOUT` to it. Run the workflow
+   again after a change to `cloud/`, `staging/` or the Crow pins.
+
+## Running a test
+
+From the repository, on the test computer, with Crow's repository built in `~/dev/crow` (Node 22.18 or later):
+
+```bash
+provider/.venv/bin/python scripts/staging_e2e.py                     # a whole deal: must end Released
+provider/.venv/bin/python scripts/staging_e2e.py --by-hand           # you approve on the staging /inbox page
+provider/.venv/bin/python scripts/staging_e2e.py --case out-of-limits   # J1 = 25 deg: no offer
+provider/.venv/bin/python scripts/staging_e2e.py --case decline        # the operator declines: no offer
+provider/.venv/bin/python scripts/staging_e2e.py --case agent-off      # the agent is off: the proposal is dropped
+```
+
+It prints each stage with its time and ends `PASSED` or `FAILED`; logs, the order and the episode stay in the work
+directory it names. A run of the `ok` case takes one grant from Crow's faucet (test tokens), so keep to a few runs a
+day.
+
+- **One agent at a time.** The test refuses to start if an agent already holds the staging connection.
+- **The approval answer** comes back with the time the seller Worker took to sign the offer. A CPU-limit error
+  (Workers Free plan, 10 ms) shows there as HTTP 503.
+- **Nothing here reaches production:** other Workers, other credentials, another selling key, another signing key.

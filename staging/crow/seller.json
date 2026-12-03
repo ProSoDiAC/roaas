@@ -1,0 +1,66 @@
+{
+  "template": "template.json",
+  "scope": {
+    "task": {
+      "type": "string",
+      "pattern": "^(joint_waypoints|repeatability)$"
+    },
+    "orderText": {
+      "type": "string",
+      "pattern": "^\\{[\\s\\S]{20,3000}\\}\\s*$"
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "orderSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "options": {
+    "offerPrice": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,30}$"
+    },
+    "deliverWithinSec": {
+      "type": "integer",
+      "min": 7201,
+      "max": 1209600
+    }
+  },
+  "sellerApi": {
+    "baseUrl": "https://roaas-staging.roaas-cloud.workers.dev/",
+    "auth": {
+      "env": "ROAAS_JOB_API_KEY",
+      "header": "X-ROaaS-Key"
+    },
+    "quote": "https://roaas-staging.roaas-cloud.workers.dev/api/crow/quote",
+    "start": "https://roaas-staging.roaas-cloud.workers.dev/api/crow/jobs",
+    "result": "https://roaas-staging.roaas-cloud.workers.dev/api/crow/jobs/{jobId}/result"
+  },
+  "quoteRateLimit": {
+    "overall": {
+      "requests": 30,
+      "windowSec": 60
+    }
+  },
+  "quoteAuth": {
+    "kind": "bearer",
+    "env": "ROAAS_QUOTE_CREDENTIALS"
+  },
+  "signingKey": "standing",
+  "timing": {
+    "offerExpiresInSec": 3600,
+    "fundWithinSec": 7200,
+    "deliverWithinSec": 259200,
+    "judgeWithinSec": 600,
+    "fallbackWithinSec": 600,
+    "appealWindowSec": 0,
+    "appealDecideSec": 600
+  },
+  "pollMs": 3000,
+  "redelivery": {
+    "refetchEverySec": 60
+  }
+}

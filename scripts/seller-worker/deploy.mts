@@ -9,7 +9,8 @@
 // standard input. It is never printed, never an argument, never written to a file.
 //
 // Environment, public: SELLER_HOST, SELLER_OWNER, SELLER_PAYOUT (empty only with --make-key), CROW_OPERATORS,
-// CLOUDFLARE_ACCOUNT_ID, WORKER_SHA256, WRANGLER (package@version).
+// CLOUDFLARE_ACCOUNT_ID, WORKER_SHA256, WRANGLER (package@version); for staging (D34) also SELLER_CONFIG, SELLER_NAME
+// (read by prepare.mts).
 // Environment, secret: CLOUDFLARE_API_TOKEN (for Wrangler), and the Worker's credentials, uploaded on every run:
 // ROAAS_JOB_API_KEY (= the job API's ADAPTER_KEY), QUOTE_CREDENTIALS, INBOX_APPROVERS.
 // --dry-run: no key, no secret, `wrangler deploy --dry-run` (needs no Cloudflare login).

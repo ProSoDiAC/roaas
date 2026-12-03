@@ -1,0 +1,293 @@
+"""One whole ROaaS deal on Sepolia with the fake robot, through the staging pair (decision D34).
+
+Runs on a test computer, never on the lab PC, and never touches a real robot: the lab kit's fake controller runs here,
+and the agent runs without --live, so it takes only a robot on this machine, asks for no ENABLE, and accepts only the
+rehearsal terms of staging/crow/ (simulator runs only, pinned to a test signing key).
+
+  provider/.venv/bin/python scripts/staging_e2e.py [--case ok|out-of-limits|decline|agent-off] [--by-hand]
+
+  1. Checks the staging job API (roaas-staging), the staging seller Worker (roaas-seller-staging) and Crow's operators,
+     and that no other agent holds the staging connection.
+  2. Starts the fake robot and the agent, connected to roaas-staging (not for --case agent-off).
+  3. Writes an order (the three waypoints of 2026-11-25, speed 30%) and its scope.
+  4. Runs scripts/crow_inbox_buyer.mts: a throwaway buyer on Sepolia seals a proposal at 199 tUSDC (one below the list
+     price) to the staging card and posts it to Crow's request inbox. The buyer is funded from Crow's faucet only once
+     an offer has come.
+  5. Answers the request through the seller Worker's API, as the operator does on /inbox: approves it (`ok`), declines
+     it (`decline`), or waits for you on the /inbox page (--by-hand).
+  6. Follows the deal to its end and prints the time of each stage.
+
+Expected endings: `ok` is Released at the proposed price; `out-of-limits` (J1 = 25 deg), `decline` and `agent-off`
+get no offer. `agent-off` shows the gap of D33: a proposal that arrives while the agent is off is dropped for good.
+Exit 0 when the case ends as expected.
+
+Secrets, never printed: a JSON file (default ~/dev/roaas/secrets/staging.json) with STAGING_LAB_TOKEN and
+STAGING_INBOX_APPROVERS, and the test signing key in ~/dev/roaas/secrets/staging/keys/. Needs Crow's repository,
+built (default ~/dev/crow), and Node 22.18 or later. Logs and episodes stay in the work directory it prints.
+"""
+import argparse
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+KIT = REPO / "kits" / "dobot_kit"
+sys.path.insert(0, str(REPO / "provider"))
+from roaas import USER_AGENT  # noqa: E402
+from roaas.core.tasks import encode_task  # noqa: E402
+from roaas.settlement import crow_terms  # noqa: E402
+
+API = "https://roaas-staging.roaas-cloud.workers.dev"
+SELLER = "https://roaas-seller-staging.roaas-cloud.workers.dev"
+OPS = "https://api.crow.direct,https://api2.crow.direct"
+PROVEN = [[12.5, -15, 25, 30, -40, 45], [-10, 18, -20, -50, 35, -90], [5, -22, 38, 70, 20, 120]]
+CASES = ("ok", "out-of-limits", "decline", "agent-off")
+
+T0 = time.time()
+stages = []
+
+
+def mark(name, detail=""):
+    stages.append((name, time.time() - T0, detail))
+    print(f"[e2e {time.time() - T0:6.1f} s] {name}{': ' + detail if detail else ''}", flush=True)
+
+
+def http(method, url, body=None, token=None, timeout=30):
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            text = r.read().decode()
+            return r.status, (json.loads(text) if text.strip() else {})
+    except urllib.error.HTTPError as e:
+        text = e.read().decode(errors="replace")
+        try:
+            return e.code, json.loads(text)
+        except ValueError:
+            return e.code, {"text": text[:300]}
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_port(port, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                return
+        time.sleep(0.2)
+    sys.exit(f"[e2e] nothing listens on port {port}")
+
+
+def wait_in(path, needle, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        if path.exists() and needle in path.read_text(errors="replace"):
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def tail(path, seen, prefix):
+    """Print the lines of `path` added since the last call (`seen` holds the count)."""
+    if not path.exists():
+        return
+    lines = path.read_text(errors="replace").splitlines()
+    for line in lines[seen.get(path, 0):]:
+        print(f"  {prefix} {line[:220]}", flush=True)
+    seen[path] = len(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--case", choices=CASES, default="ok")
+    ap.add_argument("--by-hand", action="store_true", help="answer the request yourself on the /inbox page")
+    ap.add_argument("--crow", default=str(Path.home() / "dev" / "crow"), help="Crow's repository, built")
+    ap.add_argument("--secrets", default=str(Path.home() / "dev" / "roaas" / "secrets" / "staging.json"))
+    ap.add_argument("--keys", default=str(Path.home() / "dev" / "roaas" / "secrets" / "staging" / "keys"),
+                    help="the test signing key (staging/crow/template.json pins its fingerprint)")
+    ap.add_argument("--work", help="work directory (default: a new temporary one)")
+    ap.add_argument("--price", default="199000000", help="proposed price, base units (199 tUSDC)")
+    ap.add_argument("--budget", default="205000000", help="the most the buyer pays, fee included")
+    ap.add_argument("--speed", type=int, default=30)
+    ap.add_argument("--offer-wait", type=int, help="seconds the buyer waits for an offer (default 900 for ok, else 120)")
+    a = ap.parse_args()
+
+    sec = json.loads(Path(a.secrets).read_text())
+    lab_token, approver = sec.get("STAGING_LAB_TOKEN", ""), sec.get("STAGING_INBOX_APPROVERS", "").split(",")[0]
+    if not lab_token or not approver:
+        sys.exit(f"[e2e] {a.secrets} lacks STAGING_LAB_TOKEN or STAGING_INBOX_APPROVERS")
+    if not (Path(a.keys) / "recorder_key.pem").exists():
+        sys.exit(f"[e2e] no test signing key in {a.keys}")
+    work = Path(a.work) if a.work else Path(tempfile.mkdtemp(prefix="roaas-staging-"))
+    work.mkdir(parents=True, exist_ok=True)
+    print(f"[e2e] case {a.case}{' (by hand)' if a.by_hand else ''}; logs in {work}")
+
+    # 1. The three services, and nobody else on the staging connection.
+    st, status = http("GET", f"{API}/api/status")
+    if st != 200:
+        sys.exit(f"[e2e] {API}/api/status answered {st}: deploy staging first (.github/workflows/staging.yml)")
+    if status.get("online"):
+        sys.exit("[e2e] an agent is already connected to roaas-staging: stop it first (two agents replace each other)")
+    st, health = http("GET", f"{SELLER}/health")
+    st2, card = http("GET", f"{SELLER}/agent.json")
+    if st != 200 or health.get("status") != "operational" or st2 != 200:
+        sys.exit(f"[e2e] the staging seller Worker is not operational: /health {st} {health}, /agent.json {st2}")
+    st, disc = http("GET", f"{OPS.split(',')[0]}/.well-known/holdback.json")
+    if st != 200:
+        sys.exit(f"[e2e] Crow's operator answered {st}")
+    mark("checked", f"seller {card.get('seller')}, chain {disc['domain']['chainId']}, config {health.get('configSha256', '')[:12]}")
+
+    procs = []
+    env_py = {**os.environ, "PYTHONPATH": str(REPO / "provider"), "PYTHONUNBUFFERED": "1"}
+    try:
+        # 2. The fake robot and the agent (no --live: simulator only, no ENABLE).
+        agent_log = work / "agent.log"
+        if a.case != "agent-off":
+            dash, feed = free_port(), free_port()
+            procs.append(subprocess.Popen([sys.executable, "fake_dobot.py", "--dashboard-port", str(dash),
+                                           "--feedback-port", str(feed)], cwd=KIT, stdin=subprocess.DEVNULL,
+                                          stdout=open(work / "fake.log", "w"), stderr=subprocess.STDOUT))
+            wait_port(dash)
+            procs.append(subprocess.Popen(
+                [sys.executable, "-m", "roaas.cli", "agent", "--cloud", API, "--robot-info", str(KIT / "lab_limits_cr3a.json"),
+                 "--dashboard-port", str(dash), "--feedback-port", str(feed), "--keys-dir", a.keys,
+                 "--out", str(work / "episodes"), "--crow-operators", OPS],
+                cwd=work, stdin=subprocess.DEVNULL, stdout=open(agent_log, "w"), stderr=subprocess.STDOUT,
+                env={**env_py, "ROAAS_LAB_TOKEN": lab_token}))
+            if not wait_in(agent_log, "connected to", 30):
+                sys.exit(f"[e2e] the agent did not connect: see {agent_log}")
+            mark("agent connected", "fake robot on this machine")
+
+        # 3. The order and its scope.
+        waypoints = [list(w) for w in PROVEN]
+        if a.case == "out-of-limits":
+            waypoints[0][0] = 25
+        now = datetime.now(timezone.utc)
+        order = encode_task("dobot_cr3a", "joint_waypoints", f"staging-{now:%Y%m%dT%H%M%S}", secrets.token_hex(16),
+                            {"speed_factor": a.speed, "waypoints": waypoints}, issued_at_utc=f"{now:%Y-%m-%dT%H:%M:%SZ}")
+        (work / "order.json").write_bytes(order)
+        scope = crow_terms.scope_for_order(order)
+        (work / "order.scope.json").write_text(json.dumps(scope))
+        mark("order written", f"{len(waypoints)} waypoints, J1 {waypoints[0][0]}, speed {a.speed}%, sha {scope['orderSha256'][:12]}")
+
+        # 4. The buyer.
+        offer_wait = a.offer_wait or (900 if a.case == "ok" else 120)
+        buyer_log, buyer_out = work / "buyer.log", work / "buyer.out"
+        buyer = subprocess.Popen(
+            ["node", str(REPO / "scripts" / "crow_inbox_buyer.mts"), f"{SELLER}/agent.json", str(work / "buyer-keys"),
+             str(work / "order.scope.json"), a.price, a.budget, str(offer_wait)],
+            cwd=work, stdin=subprocess.DEVNULL, stdout=open(buyer_out, "w"), stderr=open(buyer_log, "w"),
+            env={**os.environ, "CROW_REPO": a.crow, "HOLDBACK_OPERATORS": OPS, "DELIVERY_TIMEOUT_S": "1800"})
+        procs.append(buyer)
+        request_id = None
+        end = time.time() + 120
+        while request_id is None and time.time() < end and buyer.poll() is None:
+            for line in buyer_log.read_text(errors="replace").splitlines() if buyer_log.exists() else []:
+                try:
+                    request_id = request_id or json.loads(line).get("requestId")
+                except ValueError:
+                    pass
+            time.sleep(0.5)
+        if request_id is None:
+            sys.exit(f"[e2e] the buyer posted no request: see {buyer_log}")
+        mark("proposal posted", f"request {request_id[:18]}..., {int(a.price) / 1e6:g} tUSDC")
+
+        # 5. The operator's answer, through the seller Worker's API (as the /inbox page does).
+        seen = {}
+        if a.by_hand:
+            print(f"[e2e] open {SELLER}/inbox, type the staging approval credential, and approve or decline the request")
+        else:
+            row, end = None, time.time() + (180 if a.case in ("ok", "decline") else offer_wait)
+            while time.time() < end and buyer.poll() is None:
+                st, page = http("GET", f"{SELLER}/requests", token=approver)
+                row = next((r for r in page.get("items", []) if r.get("requestId") == request_id), None) if st == 200 else None
+                if row and row.get("status") != "pending":
+                    break
+                if row and row.get("status") == "pending":
+                    mark("held for approval", f"proposed {row['proposed']['amount']}, our price {row['catalogue']['amount']}")
+                    break
+                tail(agent_log, seen, "agent |")
+                time.sleep(3)
+            if a.case in ("ok", "decline"):
+                if not row or row.get("status") != "pending":
+                    sys.exit(f"[e2e] the request was not held for approval: {row}; see {agent_log}")
+                verb = "approve" if a.case == "ok" else "decline"
+                t = time.time()
+                st, ans = http("POST", f"{SELLER}/requests/{request_id}/{verb}", body={"by": "staging_e2e"},
+                               token=approver, timeout=60)
+                mark(f"{verb}d", f"HTTP {st} in {time.time() - t:.1f} s: {json.dumps(ans)[:200]}")
+                if st != 200:
+                    sys.exit("[e2e] the seller Worker refused the answer (a CPU-limit error shows here as 503)")
+            elif row:
+                mark("request listed", f"status {row.get('status')}")
+
+        # 6. Follow the deal to its end.
+        last = {}
+        while buyer.poll() is None:
+            tail(agent_log, seen, "agent |")
+            for line in buyer_log.read_text(errors="replace").splitlines()[last.get("n", 0):]:
+                last["n"] = last.get("n", 0) + 1
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    print(f"  buyer | {line[:220]}")
+                    continue
+                for key in ("offerFound", "funded", "error"):
+                    if key in ev:
+                        mark({"offerFound": "offer found", "funded": "funded", "error": "buyer error"}[key],
+                             json.dumps(ev)[:200])
+                if "offerFound" not in ev and "funded" not in ev:
+                    print(f"  buyer | {line[:220]}")
+            time.sleep(2)
+        tail(agent_log, seen, "agent |")
+        result = {}
+        for line in buyer_out.read_text().splitlines():
+            try:
+                result = json.loads(line)
+            except ValueError:
+                pass
+        code = buyer.returncode
+        mark("buyer finished", f"exit {code}: {json.dumps(result)[:300]}")
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
+        for p in procs:
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    if a.case == "ok":
+        passed = code == 0 and result.get("outcome") == "Released" and result.get("price", {}).get("amount") == a.price
+    else:
+        passed = code == 4 and result.get("offered") is False
+    print("\n[e2e] stages (seconds from start):")
+    for name, t, _ in stages:
+        print(f"  {t:7.1f}  {name}")
+    print(f"\n[e2e] case {a.case}: {'PASSED' if passed else 'FAILED'} (logs in {work})")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

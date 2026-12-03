@@ -19,7 +19,7 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D33);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D34);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-03)
@@ -107,6 +107,9 @@ ROAAS_CLOUD_E2E=1 CROW_REPO=$HOME/dev/crow .venv/bin/python -m pytest -q   # + l
 - **A full deal on Crow's simulator:** `provider/.venv/bin/python scripts/crow_sim_rehearsal.py ~/dev/crow .
   <empty dir> provider/.venv/bin/python` must end `"kind":"released"`. Check afterwards that nothing still listens
   on ports 8780, 8787, 8788, 8799.
+- **A whole deal on Sepolia with the fake robot (D34):** `provider/.venv/bin/python scripts/staging_e2e.py` against
+  the staging pair (`roaas-staging`, `roaas-seller-staging`), from the Mac or any test computer; it must end
+  `PASSED`. Setup and cases: `docs/setup/staging.md`. Never with the lab's token or key.
 - **Rebuild the Crow files:** `PYTHONPATH=provider python3 -m roaas.cli offers build --fingerprint <fp above>
   --job-api https://roaas.roaas-cloud.workers.dev --out crow`, and the same with `--out crow/rehearsal
   --pricing crow/pricing.json --rehearsal`. Never edit `crow/*.json` by hand, except `pricing.json`.

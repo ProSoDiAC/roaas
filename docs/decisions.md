@@ -499,4 +499,31 @@ services. The user decided on 2026-12-03:
   "lab agent not connected", marks the request ignored for good, with no notice to anyone. Hence the D31 autostart
   matters, and a waiting-proposal alert is still to build.
 
+**D34. A staging pair on Sepolia, for whole deals with the fake robot from a test computer.** The user decided on
+2026-12-03 (after asking for a test from the Mac, without the lab):
+
+- **Why.** Crow's local simulator (`scripts/crow_sim_rehearsal.py`) proves the code, not Sepolia, Cloudflare or
+  Crow's seller Worker. Production cannot serve a fake robot: a second agent with the lab token would replace the lab
+  PC's, production terms refuse a simulator run (D19), and the lab's signing key stays on the lab PC.
+- **What runs.** Two more Workers on our Cloudflare account, deployed by hand from `.github/workflows/staging.yml`
+  (D29):
+  - `roaas-staging`: the job API's own code (`cloud/`), with `staging/wrangler.jsonc`: its own Durable Object, no
+    signed policy, no email;
+  - `roaas-seller-staging`: Crow's pinned seller Worker, as in D33, configured with `staging/crow/` (rehearsal terms:
+    `recorder.simulator` must be true, pinned to a test signing key, quotes and jobs at `roaas-staging`), with manual
+    approval of inbox requests like production.
+  Production's files and Workers are untouched (`prepare.mts` takes `SELLER_CONFIG` and `SELLER_NAME`; the
+  production bundle's configuration hash is unchanged).
+- **Keys and secrets, all made for staging.** Its own selling key (made by the workflow, payout = its address), the
+  same owner address as production, and four credentials (`STAGING_ADAPTER_KEY`, `STAGING_LAB_TOKEN`,
+  `STAGING_QUOTE_CREDENTIALS`, `STAGING_INBOX_APPROVERS`) as repository secrets, with a backup in the user's
+  `secrets/staging.json`. The test signing key lives only on the test computer (`secrets/staging/keys/`). Nothing
+  operational depends on the test computer: it only runs tests.
+- **The test.** `scripts/staging_e2e.py` starts the fake robot and the agent (without `--live`: simulator only, no
+  ENABLE), and `scripts/crow_inbox_buyer.mts` as a throwaway buyer funded by Crow's faucet. It proposes 199 tUSDC
+  through Crow's request inbox, approves it through the seller Worker's API (or waits on `/inbox` with `--by-hand`),
+  and follows the deal to Released. Cases `out-of-limits`, `decline` and `agent-off` must end with no offer.
+- **Cost.** The free plan: the staging seller Worker reads the inbox every 15 s when idle. Each `ok` run takes one
+  faucet grant (test tokens).
+
 Open questions for Crow are tracked in `questions-for-crow.md`.
