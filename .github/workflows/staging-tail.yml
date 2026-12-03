@@ -1,0 +1,41 @@
+# Streams the live log of a staging Worker for a few minutes (decision D34), to see what it does during a test run of
+# scripts/staging_e2e.py: start this, wait until the log says it is connected, then run the test.
+# `--format pretty` prints each request's method, URL and outcome (for example exceededCpu) and the Worker's own log
+# lines; no headers, so no credentials. This repository is public, and so is this log: staging only, test tokens only.
+name: Staging log
+
+on:
+  workflow_dispatch:
+    inputs:
+      worker:
+        description: "Which staging Worker"
+        required: true
+        type: choice
+        options: [roaas-seller-staging, roaas-staging]
+      minutes:
+        description: "How long to listen (1-15)"
+        required: true
+        type: number
+        default: 8
+
+permissions:
+  contents: read
+
+jobs:
+  tail:
+    if: github.repository == 'matteopiccadaci/roaas'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: cloudflare
+    steps:
+      - name: Listen
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+          WORKER: ${{ inputs.worker }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          m=$(( MINUTES < 1 ? 1 : (MINUTES > 15 ? 15 : MINUTES) ))
+          echo "listening to $WORKER for $m minutes"
+          timeout "${m}m" npx --yes wrangler@4.151.3 tail "$WORKER" --format pretty || true
