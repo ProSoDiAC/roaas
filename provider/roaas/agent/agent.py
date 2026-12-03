@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 from .. import USER_AGENT, __version__
 from ..core import policy as policies
-from ..core.approval import Automatic, OnHold, OnSiteJobConsole, is_local_host
+from ..core.approval import Automatic, EmailApproved, OnHold, OnSiteJobConsole, is_local_host
 from ..core.model import Cancelled, Deal, Declined, NotReady
 from ..core.packaging import build_delivery
 from ..core.tasks import TaskError, parse_task
@@ -157,7 +157,7 @@ class LabAgent:
         errors = pub.errors + [e for e in lab.errors if e not in pub.errors]
         if errors:
             return {"ok": False, "errors": errors, "warnings": warnings + pub.warnings}
-        if quote and isinstance(self.approval, Automatic) and self.approval.quote_error(task):
+        if quote and isinstance(self.approval, (Automatic, EmailApproved)) and self.approval.quote_error(task):
             return {"ok": False, "errors": [self.approval.quote_error(task)], "warnings": warnings + pub.warnings}
         est = self.adapter.estimate(task, self.robot_info)
         return {"ok": True, "errors": [], "warnings": warnings + pub.warnings,
@@ -262,6 +262,18 @@ class LabAgent:
             if hold:
                 self.seen.discard(jid)                    # sent again when the operator opens or resumes
                 return self.event(jid, "awaiting_approval", f"on hold: {hold}; it starts when the operator resumes")
+        email = self.approval if isinstance(self.approval, EmailApproved) else None
+        if email:
+            err = email.quote_error(task)
+            if err:
+                return self.event(jid, "declined", "approval by email: " + err)
+            if not email.approved(job):
+                self.seen.discard(jid)                    # sent again, marked approved, when the operator clicks
+                return self.event(jid, "awaiting_approval", "waiting for the operator's approval by email")
+            hold = self._hold_reason()
+            if hold:
+                self.seen.discard(jid)
+                return self.event(jid, "awaiting_approval", f"on hold: {hold}; it starts when the operator resumes")
 
         upper_s = v["estimate"]["recording_upper_s"]
         left_s = job["deliver_by_ms"] / 1000 - time.time()
@@ -279,10 +291,11 @@ class LabAgent:
             left = job["deliver_by_ms"] / 1000 - time.time()
             if left < upper_s + DEADLINE_MARGIN_S:
                 raise TooLate(f"approved with {left:.0f} s left before the delivery deadline: too late to run")
-            if auto:
+            if auto or email:
                 hold = self._hold_reason()                # checked again after the warning: a pause wins
                 if hold:
                     raise OnHold(hold)
+            if auto:
                 auto.record_run()
             self.event(jid, "running")
 

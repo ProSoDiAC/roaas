@@ -5,6 +5,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
 import { checkScope, priceFor, sha256Hex, type Pricing } from './order';
 import * as P from './proposals';
+import * as I from './inbox';
 import pricingFile from '../../crow/pricing.json';
 
 const ACTIVE = ['started', 'claimed', 'awaiting_approval', 'running', 'failed'];
@@ -19,6 +20,12 @@ const VALIDATE_PER_MINUTE = 30;
 const MAX_EPISODE_BYTES = 1_000_000;
 const CHUNK = 1_000_000;                  // SQLite rows hold at most 2 MB
 const DAY_MS = 86_400_000;
+// Approval by email (D35): after each quote, the seller Worker's /requests is read every INBOX_POLL_MS for
+// INBOX_WATCH_MS (the seller Worker holds a request for approval right after our quote prices it).
+const INBOX_FIRST_MS = 4_000;
+const INBOX_POLL_MS = 10_000;
+const INBOX_WATCH_MS = 120_000;
+const INBOX_EMAILS_PER_HOUR = 20;
 
 type Json = Record<string, any>;
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -45,6 +52,16 @@ export class Lab extends DurableObject<Env> {
     if (this.kvGet('schema') === null) {                    // quotes priced from a proposal name it
       try { this.sql.exec('ALTER TABLE quotes ADD COLUMN proposal_id TEXT'); } catch { /* already there */ }
       this.kvSet('schema', '2');
+    }
+    // Approval by email (D35): Crow's inbox requests the operator was emailed about. Link tokens kept only hashed.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, buyer TEXT, scope TEXT, proposed TEXT,
+      catalogue TEXT, state TEXT, detail TEXT, via TEXT, token_hash TEXT, commitment_id TEXT, price TEXT,
+      received_ms INTEGER, expires_ms INTEGER, decided_ms INTEGER)`);
+    if (this.kvGet('schema') === '2') {                     // jobs approved by the operator (D35)
+      for (const c of ['approved_by TEXT', 'approved_ms INTEGER', 'approve_token_hash TEXT']) {
+        try { this.sql.exec(`ALTER TABLE jobs ADD COLUMN ${c}`); } catch { /* already there */ }
+      }
+      this.kvSet('schema', '3');
     }
     // Files live here, not in R2: the Workers Free plan includes SQLite storage in Durable Objects.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS files (name TEXT, idx INTEGER, data BLOB, created_ms INTEGER,
@@ -74,12 +91,30 @@ export class Lab extends DurableObject<Env> {
     for (const a of parts) { out.set(a, off); off += a.length; }
     return out;
   }
-  private async scheduleCleanup() { if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + DAY_MS); }
-  /** Daily: delete files older than the retention the deliveries promise (available_until). */
+  /** One alarm serves two timers: the daily file cleanup and the inbox watch (D35). It fires at the earlier one. */
+  private async armAlarm(at: number) {
+    const cur = await this.ctx.storage.getAlarm();
+    if (cur === null || at < cur) await this.ctx.storage.setAlarm(at);
+  }
+  private async scheduleCleanup() {
+    if (!(Number(this.kvGet('cleanup_ms') ?? 0) > Date.now())) this.kvSet('cleanup_ms', String(Date.now() + DAY_MS));
+    await this.armAlarm(Number(this.kvGet('cleanup_ms')));
+  }
   async alarm() {
-    const days = Number(this.env.RETENTION_DAYS || 30);
-    this.sql.exec('DELETE FROM files WHERE created_ms < ?', Date.now() - (days + 1) * DAY_MS);
-    if (this.sql.exec('SELECT COUNT(*) AS n FROM files').one().n as number) await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
+    const now = Date.now();
+    const watch = Number(this.kvGet('inbox_watch_until') ?? 0);
+    if (watch) await this.readInbox().catch((e) => console.log(`inbox: ${e}`));
+    if (watch && watch <= now) this.sql.exec("DELETE FROM kv WHERE k = 'inbox_watch_until'");
+    // Daily: delete files older than the retention the deliveries promise (available_until).
+    const cleanup = Number(this.kvGet('cleanup_ms') ?? 0);
+    if (!(cleanup > now)) {
+      const days = Number(this.env.RETENTION_DAYS || 30);
+      this.sql.exec('DELETE FROM files WHERE created_ms < ?', now - (days + 1) * DAY_MS);
+      if (this.sql.exec('SELECT COUNT(*) AS n FROM files').one().n as number) this.kvSet('cleanup_ms', String(now + DAY_MS));
+      else this.sql.exec("DELETE FROM kv WHERE k = 'cleanup_ms'");
+    }
+    const next = [watch > now ? now + INBOX_POLL_MS : 0, Number(this.kvGet('cleanup_ms') ?? 0)].filter((t) => t > 0);
+    if (next.length) await this.ctx.storage.setAlarm(Math.min(...next));
   }
   private agent(): WebSocket | undefined { return this.ctx.getWebSockets('agent')[0]; }
   private pricing(): Pricing { return this.env.PRICING_JSON ? JSON.parse(this.env.PRICING_JSON) : (pricingFile as Pricing); }
@@ -182,7 +217,10 @@ export class Lab extends DurableObject<Env> {
 
   private jobMessage(j: Json, origin: string): Json {
     return { type: 'job', job: { id: j.id, commitment_id: j.commitment_id, buyer: j.buyer, scope: JSON.parse(j.scope),
-             state: j.state, deliver_by_ms: j.deliver_by_ms, telemetry_url: `${this.env.PUBLIC_BASE || origin}/t/${j.id}.enc` } };
+             state: j.state, deliver_by_ms: j.deliver_by_ms, telemetry_url: `${this.env.PUBLIC_BASE || origin}/t/${j.id}.enc`,
+             // D35: the operator's approval (email link, the seller's /inbox page or roaas ops); only an agent in
+             // `--approval email` mode reads it.
+             approved: j.approved_by ? { by: 'operator', via: j.approved_by, at: Number(j.approved_ms) } : null } };
   }
 
   /** Jobs reach the lab only while the operator is on duty and has not paused it (D27): in automatic mode the
@@ -225,11 +263,18 @@ export class Lab extends DurableObject<Env> {
       if (pr && req.method === 'GET') return this.proposalsOf(pr[1]!);
       pr = p.match(/^\/proposal-link\/([A-Za-z0-9_-]{43})$/);
       if (pr) return this.proposalLink(pr[1]!, req);
+      pr = p.match(/^\/(request|job)-link\/([A-Za-z0-9_-]{43})$/);
+      if (pr) return pr[1] === 'request' ? this.requestLink(pr[2]!, req) : this.jobLink(pr[2]!, req);
+      if (p === '/lab/inbox' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM inbox ORDER BY received_ms DESC LIMIT 50').toArray().map((r) => this.inboxView(r)));
+      pr = p.match(/^\/lab\/inbox\/(0x[0-9a-f]{64})\/(approve|decline)$/);
+      if (pr && req.method === 'POST') { const d = await this.decideRequest(pr[1]!, pr[2] as 'approve' | 'decline', 'roaas ops'); return json(d.error ? { error: d.error } : this.inboxView(d.row!), d.status); }
+      pr = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/approve$/);
+      if (pr && req.method === 'POST') { const d = this.approveJob(pr[1]!, 'roaas ops'); return json(d.error ? { error: d.error } : { ok: true, pushed: d.pushed }, d.status); }
       if (p === '/lab/test-email' && req.method === 'POST') return this.testEmail();
       if (p === '/lab/proposals' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM proposals ORDER BY created_ms DESC LIMIT 50').toArray().map((r) => P.publicView(r)));
       pr = p.match(/^\/lab\/proposals\/(p-[0-9a-f]{24})\/(accept|refuse)$/);
       if (pr && req.method === 'POST') { const d = this.decide(pr[1]!, pr[2] as 'accept' | 'refuse', 'roaas ops'); return json(d.error ? { error: d.error } : d.view, d.status); }
-      if (p === '/lab/jobs') return json(this.sql.exec('SELECT id, commitment_id, buyer, state, detail, deliver_by_ms, updated_ms FROM jobs ORDER BY created_ms DESC LIMIT 50').toArray());
+      if (p === '/lab/jobs') return json(this.sql.exec('SELECT id, commitment_id, buyer, state, detail, deliver_by_ms, updated_ms, approved_by FROM jobs ORDER BY created_ms DESC LIMIT 50').toArray());
       return json({ error: 'not found' }, 404);
     } catch (e) {
       console.log(`internal: ${(e as Error).stack ?? e}`);
@@ -283,12 +328,176 @@ export class Lab extends DurableObject<Env> {
     this.sql.exec(`INSERT INTO quotes (id, buyer, scope, price, deliver_within_sec, created_ms, expires_ms, proposal_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, buyer, JSON.stringify(body.scope), asked.price, deliverWithinSec, now,
       now + validForSec * 1000, proposalId);
+    if (this.inboxConfigured()) {                           // a proposal in Crow's inbox may now wait for approval (D35)
+      this.kvSet('inbox_watch_until', String(now + INBOX_WATCH_MS));
+      await this.armAlarm(now + INBOX_FIRST_MS);
+    }
     return json({ price: { token: pricing.token, amount: asked.price }, quoteId: id, deliverWithinSec, validForSec,
                   estimate: v.estimate });
   }
 
   private ourDeliverSec(pricing: Pricing): number {
     return Math.max(P.MIN_DELIVER_SEC, Number(pricing.deliver_within_sec ?? 259200));
+  }
+
+  // ------------------------------------------------------------------ approval by email (D35)
+  private inboxConfigured(): boolean { return !!(this.env.SELLER_URL && this.env.INBOX_APPROVER); }
+
+  private static token(): string {
+    return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  private async newJobToken(id: string): Promise<string> {
+    const token = Lab.token();
+    this.sql.exec('UPDATE jobs SET approve_token_hash = ? WHERE id = ?', await sha256Hex(token), id);
+    return token;
+  }
+
+  private inboxView(r: Json): Json {
+    return { id: r.id, state: r.state, detail: r.detail, via: r.via, buyer: r.buyer, proposed: r.proposed,
+             catalogue: r.catalogue, price: r.price, commitmentId: r.commitment_id, orderSha256: JSON.parse(r.scope).orderSha256,
+             receivedAt: new Date(Number(r.received_ms)).toISOString(), expiresAt: new Date(Number(r.expires_ms)).toISOString() };
+  }
+
+  /** The seller Worker's request routes (D33), with the approval credential it was deployed with. */
+  private async seller(method: 'GET' | 'POST', path: string, body?: Json): Promise<{ status: number; body: Json }> {
+    try {
+      const r = await fetch(`${this.env.SELLER_URL!.replace(/\/+$/, '')}${path}`, {
+        method, headers: { authorization: `Bearer ${this.env.INBOX_APPROVER}`, 'content-type': 'application/json',
+                           'user-agent': 'roaas-job-api/1' },
+        body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
+    } catch (e) {
+      return { status: 0, body: { detail: String(e) } };
+    }
+  }
+
+  /** New requests waiting for approval: one email each. Requests answered on the /inbox page are recorded too, so
+   *  that their funded job counts as approved. */
+  private async readInbox() {
+    if (!this.inboxConfigured()) return;
+    const r = await this.seller('GET', '/requests');
+    if (r.status !== 200 || !Array.isArray(r.body.items)) { console.log(`inbox: GET /requests ${r.status}`); return; }
+    const now = Date.now();
+    const mode = this.status().approval as string | null;
+    const base = this.env.PUBLIC_BASE || this.kvGet('origin') || '';
+    for (const it of r.body.items as Json[]) {
+      const id = String(it.requestId ?? '');
+      if (!/^0x[0-9a-f]{64}$/.test(id) || typeof it.scope?.orderSha256 !== 'string') continue;
+      const old = this.sql.exec('SELECT * FROM inbox WHERE id = ?', id).toArray()[0] as Json | undefined;
+      const expires = Date.parse(it.expiresAt ?? '') || now;
+      const offered = it.status === 'offered' && /^0x[0-9a-f]{64}$/.test(String(it.commitmentId ?? ''));
+      if (old) {                                            // answered on the /inbox page since we emailed
+        if (old.state === 'pending' && offered) {
+          this.sql.exec(`UPDATE inbox SET state = 'approved', via = 'on the /inbox page', commitment_id = ?, price = ?,
+            decided_ms = ?, token_hash = NULL WHERE id = ?`, it.commitmentId, it.price?.amount ?? null, now, id);
+        } else if (old.state === 'pending' && it.status === 'declined') {
+          this.sql.exec(`UPDATE inbox SET state = 'declined', via = 'on the /inbox page', decided_ms = ?, token_hash = NULL WHERE id = ?`, now, id);
+        }
+        continue;                                           // after a restart of the seller (Q15) it may list it again
+      }
+      if (!(it.status === 'pending' && expires > now) && !offered) continue;
+      const token = Lab.token();
+      this.sql.exec(`INSERT INTO inbox (id, buyer, scope, proposed, catalogue, state, detail, via, token_hash, commitment_id,
+        price, received_ms, expires_ms, decided_ms) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`,
+        id, String(it.buyer ?? '').toLowerCase(), JSON.stringify(it.scope), String(it.proposed?.amount ?? '0'),
+        String(it.catalogue?.amount ?? '0'), offered ? 'approved' : 'pending', offered ? 'on the /inbox page' : null,
+        offered ? null : await sha256Hex(token), offered ? it.commitmentId : null, offered ? it.price?.amount ?? null : null,
+        now, expires, offered ? now : null);
+      if (offered) continue;
+      const sent = this.sql.exec('SELECT COUNT(*) AS n FROM inbox WHERE received_ms > ?', now - 3_600_000).one().n as number;
+      if (sent > INBOX_EMAILS_PER_HOUR) { console.log(`inbox: ${id} not emailed (more than ${INBOX_EMAILS_PER_HOUR} in an hour)`); continue; }
+      const row = this.sql.exec('SELECT * FROM inbox WHERE id = ?', id).one() as Json;
+      await this.notify(`proposal: ${P.tokens(row.proposed)} (ours ${P.tokens(row.catalogue)}) from ${row.buyer.slice(0, 10)}…`,
+        I.requestEmail(row, mode, `${base}/r/${token}`));
+    }
+  }
+
+  /** Approve (the seller Worker offers at the proposed price) or decline a request from Crow's inbox. */
+  private async decideRequest(id: string, decision: 'approve' | 'decline', via: string): Promise<{ status: number; error?: string; row?: Json }> {
+    const row = this.sql.exec('SELECT * FROM inbox WHERE id = ?', id).toArray()[0] as Json | undefined;
+    if (!row) return { status: 404, error: 'unknown request (`roaas ops inbox` lists them)' };
+    if (row.state !== 'pending') return { status: 409, error: `the request is ${row.state}` };
+    if (Number(row.expires_ms) <= Date.now()) {
+      this.sql.exec("UPDATE inbox SET state = 'expired', token_hash = NULL WHERE id = ?", id);
+      return { status: 409, error: 'the request has expired' };
+    }
+    this.sql.exec("UPDATE inbox SET state = 'deciding' WHERE id = ?", id);   // a second click waits for this one
+    const r = await this.seller('POST', `/requests/${id}/${decision}`, { by: `ROaaS operator (${via})` });
+    const now = Date.now();
+    const detail = String(r.body.detail ?? r.body.type ?? '').slice(0, 300);
+    if (r.status === 200 && decision === 'approve' && /^0x[0-9a-f]{64}$/.test(String(r.body.commitmentId ?? ''))) {
+      this.sql.exec(`UPDATE inbox SET state = 'approved', via = ?, commitment_id = ?, price = ?, decided_ms = ?, token_hash = NULL
+        WHERE id = ?`, via, r.body.commitmentId, r.body.price?.amount ?? row.proposed, now, id);
+    } else if (r.status === 200 && decision === 'decline') {
+      this.sql.exec("UPDATE inbox SET state = 'declined', via = ?, decided_ms = ?, token_hash = NULL WHERE id = ?", via, now, id);
+    } else if (r.status === 0 || r.status >= 500) {         // try again: the link still works
+      this.sql.exec("UPDATE inbox SET state = 'pending' WHERE id = ?", id);
+      return { status: 502, error: `Crow's seller Worker did not answer (${r.status || 'unreachable'}${detail ? `: ${detail}` : ''}); try again` };
+    } else {
+      this.sql.exec("UPDATE inbox SET state = 'failed', detail = ?, decided_ms = ?, token_hash = NULL WHERE id = ?", `${r.status} ${detail}`, now, id);
+      return { status: 409, error: `Crow's seller Worker refused: ${r.status} ${detail}` };
+    }
+    console.log(`inbox: request ${id} ${decision}d (${via})`);
+    return { status: 200, row: this.sql.exec('SELECT * FROM inbox WHERE id = ?', id).one() as Json };
+  }
+
+  private async requestLink(token: string, req: Request): Promise<Response> {
+    const row = this.sql.exec('SELECT * FROM inbox WHERE token_hash = ?', await sha256Hex(token)).toArray()[0] as Json | undefined;
+    const mode = this.status().approval as string | null;
+    if (!row || row.state !== 'pending' || Number(row.expires_ms) <= Date.now()) {
+      return P.page('This link is no longer valid', '<p>The request was already decided, or it has expired. <code>roaas ops inbox</code> lists them.</p>', 410);
+    }
+    if (req.method === 'GET') return I.requestPage(row, mode);        // mail scanners open links: deciding takes a POST
+    if (req.method !== 'POST') return P.page('Not allowed', '<p>Use the buttons on the page.</p>', 405);
+    const decision = (await req.formData().catch(() => null))?.get('decision');
+    if (decision !== 'approve' && decision !== 'decline') return P.page('No decision', '<p>Use the buttons on the page.</p>', 400);
+    const d = await this.decideRequest(row.id, decision, 'by email');
+    if (d.error) return P.page(d.status === 502 ? 'Not yet' : 'Not decided', `<p>${d.error.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`, d.status);
+    return I.requestDecided(d.row!, mode);
+  }
+
+  /** The operator approves a funded job: it is sent to the lab PC (now, or when the lab is open and not paused). */
+  private approveJob(id: string, via: string): { status: number; error?: string; pushed?: boolean } {
+    const j = this.job(id);
+    if (!j) return { status: 404, error: 'unknown job' };
+    if (j.approved_by) return { status: 200, pushed: false };
+    if (!['started', 'claimed', 'awaiting_approval'].includes(j.state)) return { status: 409, error: `job is ${j.state}` };
+    if (Number(j.deliver_by_ms) <= Date.now()) return { status: 409, error: 'the delivery deadline has passed' };
+    this.sql.exec('UPDATE jobs SET approved_by = ?, approved_ms = ? WHERE id = ?', via, Date.now(), id);
+    this.sql.exec('INSERT INTO events (job_id, ts, state, detail) VALUES (?, ?, ?, ?)', id, Date.now(), j.state, `approved ${via}`);
+    const ws = this.releasing() ? this.agent() : undefined;
+    ws?.send(JSON.stringify(this.jobMessage(this.job(id)!, this.kvGet('origin') ?? '')));
+    return { status: 200, pushed: ws !== undefined };
+  }
+
+  private async jobLink(token: string, req: Request): Promise<Response> {
+    const j = this.sql.exec('SELECT * FROM jobs WHERE approve_token_hash = ?', await sha256Hex(token)).toArray()[0] as Json | undefined;
+    if (!j || Number(j.deliver_by_ms) <= Date.now()) {
+      return P.page('This link is no longer valid', '<p>Unknown job, or its delivery deadline has passed. <code>roaas ops queue</code> lists the jobs.</p>', 410);
+    }
+    const paused = () => this.kvGet('paused') === '1';
+    if (req.method === 'GET') return I.jobPage(j, paused());
+    if (req.method !== 'POST') return P.page('Not allowed', '<p>Use the buttons on the page.</p>', 405);
+    const decision = (await req.formData().catch(() => null))?.get('decision');
+    if (decision === 'pause') {
+      this.kvSet('paused', '1');
+      console.log(`lab paused from job ${j.id}'s page`);
+      return P.page('Paused', '<p>The lab is paused: no job starts until <code>roaas ops resume</code>. A job already moving: the emergency stop.</p>');
+    }
+    if (decision === 'approve') {
+      const d = this.approveJob(j.id, 'by email');
+      if (d.error) return P.page('Not approved', `<p>${d.error}</p>`, d.status);
+      return P.page('Approved', `<p>${d.pushed ? 'The lab PC has the job: it starts after a 10 s warning.'
+        : 'The job starts when the lab PC is connected, on duty and not paused.'}</p>`);
+    }
+    if (decision === 'decline') {
+      if (j.approved_by || !['started', 'claimed', 'awaiting_approval'].includes(j.state)) return P.page('Not declined', `<p>The job is ${j.state}${j.approved_by ? ', already approved' : ''}.</p>`, 409);
+      this.setState(j.id, 'declined', 'declined by the operator by email');
+      return P.page('Declined', `<p>Nothing runs. The buyer can reclaim the payment after ${new Date(Number(j.deliver_by_ms)).toISOString()}.</p>`);
+    }
+    return P.page('No decision', '<p>Use the buttons on the page.</p>', 400);
   }
 
   // ------------------------------------------------------------------ price proposals (D30)
@@ -380,11 +589,18 @@ export class Lab extends DurableObject<Env> {
       id, cid, q.id, buyer, q.scope, 'started', '', now, now, deliverBy);
     this.sql.exec('INSERT INTO events (job_id, ts, state, detail) VALUES (?, ?, ?, ?)', id, now, 'started', cid);
     if (q.proposal_id) this.sql.exec("UPDATE proposals SET state = 'used' WHERE id = ?", q.proposal_id);
+    // D35: the offer of a proposal the operator approved (by email, on the /inbox page, or roaas ops) is approved.
+    const pre = this.sql.exec("SELECT via, decided_ms FROM inbox WHERE commitment_id = ? AND state = 'approved'", cid).toArray()[0] as Json | undefined;
+    if (pre) this.sql.exec('UPDATE jobs SET approved_by = ?, approved_ms = ? WHERE id = ?', `proposal approved ${pre.via}`, pre.decided_ms, id);
+    const mode = this.status().approval as string | null;
+    const link = mode === 'email' ? `${this.env.PUBLIC_BASE || origin}/j/${await this.newJobToken(id)}` : null;
     const j = this.job(id)!;
     if (this.releasing()) this.agent()?.send(JSON.stringify(this.jobMessage(j, origin)));
     const dealPrice = c.price ?? String(q.price);           // the deal's terms; our quote only when they are not read
     const quoted = dealPrice !== String(q.price) ? ` (our quote was ${P.tokens(String(q.price))})` : '';
-    this.notify(`job ${id} funded`, `A Crow deal is funded and waits for the operator.\nJob ${id}\nCommitment ${cid}\nBuyer ${buyer || 'unknown'}\nPrice ${P.tokens(dealPrice)}${quoted}${q.proposal_id ? ` (proposal ${q.proposal_id})` : ''}\nDeliver before ${new Date(Number(j.deliver_by_ms)).toISOString()}`);
+    const priceLine = `Price ${P.tokens(dealPrice)}${quoted}${q.proposal_id ? ` (proposal ${q.proposal_id})` : ''}`;
+    this.notify(`job ${id} funded${pre ? ' (approved)' : mode === 'email' ? ': approve it' : ''}`,
+      I.fundedEmail(j, priceLine, mode, pre ? `${pre.via}, ${new Date(Number(pre.decided_ms)).toISOString()}` : null, link));
     return json({ jobId: id });
   }
 
@@ -525,6 +741,11 @@ export class Lab extends DurableObject<Env> {
       if (!j || j.state === 'packaged' || j.state === 'delivered') return;
       this.setState(m.job_id, m.state, String(m.detail ?? '').slice(0, 500));
       if (m.state === 'failed' || m.state === 'declined') this.notify(`job ${m.job_id} ${m.state}`, String(m.detail ?? ''));
+      if (m.state === 'awaiting_approval' && String(m.detail ?? '').startsWith('waiting for the operator\'s approval by email')
+          && !j.approved_by && !j.approve_token_hash) {
+        const link = `${this.env.PUBLIC_BASE || this.kvGet('origin') || ''}/j/${await this.newJobToken(m.job_id)}`;
+        this.notify(`job ${m.job_id}: approve it`, I.fundedEmail(this.job(m.job_id)!, 'Price: see the funded email', 'email', null, link));
+      }
       if (m.state === 'running') this.notify(`job ${m.job_id} running`, 'The robot is running this job now.');
     }
   }

@@ -2,7 +2,9 @@
 # Secrets (repository settings → Secrets and variables → Actions):
 #   CLOUDFLARE_API_TOKEN   a Cloudflare API token from the "Edit Cloudflare Workers" template
 #   CLOUDFLARE_ACCOUNT_ID  the Cloudflare account's ID
-# The Worker's own secrets (ADAPTER_KEY, LAB_TOKEN, ADMIN_TOKEN) stay in Cloudflare; a deploy never changes them.
+# The Worker's own secrets (ADAPTER_KEY, LAB_TOKEN, ADMIN_TOKEN, RESEND_API_KEY, NOTIFY_TO) stay in Cloudflare; a
+# deploy never changes them. One exception, INBOX_APPROVER (D35, approval by email): set at each deploy from the
+# repository secret ROAAS_INBOX_APPROVERS (the seller Worker's approval credential, D33), on standard input only.
 name: Test and deploy
 
 on:
@@ -60,5 +62,15 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
         run: cd cloud && npm ci && npx wrangler deploy
+      - name: INBOX_APPROVER, from the seller Worker's approval credential (D35)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+          INBOX_APPROVERS: ${{ secrets.ROAAS_INBOX_APPROVERS }}
+        run: |
+          test -n "$INBOX_APPROVERS" || { echo "ROAAS_INBOX_APPROVERS is not set: approval by email stays off"; exit 0; }
+          node -e 'process.stdout.write(JSON.stringify({ INBOX_APPROVER: process.env.INBOX_APPROVERS.split(",")[0].trim() }))' \
+            | (cd cloud && npx wrangler secret bulk)
       - name: Check the deployed status page
         run: curl -fsS -A "roaas-deploy/1" https://roaas.roaas-cloud.workers.dev/api/status

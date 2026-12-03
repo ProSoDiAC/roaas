@@ -167,7 +167,8 @@ granted at once. At most 5 proposals wait at the same time; the next ones are re
 
 A buyer who found us by our card (`https://roaas-seller.roaas-cloud.workers.dev/agent.json`) sends a sealed proposal
 to Crow's request inbox instead of asking for a quote. Crow's seller Worker opens it, checks the order with our job
-API (a line appears in the agent's window), and keeps it waiting for you:
+API (a line appears in the agent's window), and keeps it waiting for you. With approval by email (D35, below) an
+email brings it to you instead; the page still works:
 
 1. Open `https://roaas-seller.roaas-cloud.workers.dev/inbox` and type the approval credential (`INBOX_APPROVERS`;
    the browser tab keeps it until you close it).
@@ -188,4 +189,23 @@ The rules are files in the private repository `roaas-ops` (`policies/<robot>.jso
 browser, and commit: only the administrator can write there, so the commit is the approval. The workflow signs the
 next version and publishes it; the agent picks it up at once if connected, or when it connects. No personal
 computer is involved.
+
+## Approval by email (D35)
+
+The lab PC runs without ENABLE; you approve each job from an email.
+
+- **Switch the lab PC to it:** in a "ROaaS ops" window, `Set-Content C:\roaas\approval-mode.txt email`, then close
+  the agent's window and start the "ROaaS agent" shortcut. Back to ENABLE: `Set-Content C:\roaas\approval-mode.txt on-site`.
+  `roaas ops status` shows `approval: BY EMAIL (no ENABLE)`.
+- **A proposal arrives** ("[ROaaS] proposal: 199 tUSDC (ours 200 tUSDC) from 0x…"): open the link, check the order
+  and the buyer, and press **Approve** or **Decline**. Approve sends the buyer an offer; when they pay, the job starts
+  by itself after a 10 s warning on the lab PC. The "funded … (approved)" email confirms it.
+- **A funded job that waits for you** ("[ROaaS] job … funded: approve it"): its link offers **Approve the run** and
+  **Decline**.
+- **Every job's page has Pause the lab.** Pause before anyone enters the cell (no camera yet); resume with
+  `roaas ops resume`. A job already moving: the emergency stop.
+- **From a terminal:** `roaas ops inbox`, `roaas ops approve 0x…` (a request) or `roaas ops approve job-…`,
+  `roaas ops decline 0x…`.
+- **Limits in this mode:** speed_factor at most 75 (faster orders are refused at quote time), the lab's limits, on
+  duty and not paused.
 

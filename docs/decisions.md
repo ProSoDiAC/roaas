@@ -554,4 +554,31 @@ services. The user decided on 2026-12-03:
 - **Production patched (2026-12-03, the user's decision):** `seller-worker.yml` sets `PATCH_INBOX_FETCH=1` too, so
   `roaas-seller` reads the inbox; the patch goes when Crow pins its fix. Problem 2 remains: answer each request once.
 
+**D35. The operator approves each job from an email, instead of the /inbox page and the ENABLE.** The user
+decided on 2026-12-03: "for now I want to press Approve in the email, and avoid typing ENABLE at the mini PC". The
+safety office's approval of runs without the operator present is reported by the user (D27).
+
+- **Proposals in Crow's inbox.** After each quote, the job API reads the seller Worker's `GET /requests` (with one of
+  its `INBOX_APPROVERS`, the job API's secret `INBOX_APPROVER`) every 10 s for 2 minutes: the seller Worker holds a
+  request for approval right after our quote prices it. Each new pending request is emailed once, with a one-time
+  link `/r/<token>`: its page shows the order, the buyer, the proposed price and ours, and **Approve** / **Decline**
+  (a POST: mail scanners open links). Approve calls the seller Worker's `POST /requests/<id>/approve`, which offers
+  at the proposed price; the offer's commitment is kept. At most 20 such emails an hour.
+- **The run.** When that commitment is funded, the job is marked approved. Requests answered on the `/inbox` page
+  count too (the job API sees them on its next read). A funded job approved neither way (a direct quote, a D30
+  proposal) gets its own link `/j/<token>` in the "funded" email: **Approve the run**, **Decline**, and **Pause the
+  lab** (always there: the safe direction). `roaas ops inbox`, `roaas ops approve <request or job>` and
+  `roaas ops decline <request>` do the same from a terminal.
+- **The lab PC** runs in `--approval email` (`start-agent.ps1`, chosen by `C:\roaas\approval-mode.txt`; on-site
+  stays the default). A job runs only when the cloud marks it approved (`approved: {by: "operator"}`), after a 10 s
+  warning, with speed_factor at most 75 (refused at quote time too), and only while the operator is on duty and not
+  paused (checked before and after the warning). A job without the mark waits, and the link releases it. On-site and
+  automatic agents ignore the mark.
+- **The trade-off.** In this mode the cloud's word, not a person at the arm, releases a run: whoever controls the job
+  API's Worker could approve a funded job. What the lab PC keeps in its own hands: the lab's limits, the speed cap,
+  the deal's terms read from Crow (a real funded deal naming this order), the deadline, the pause and on-duty
+  switches, and the warning. A later step could sign each approval with a key the cloud does not hold (a passkey on
+  the operator's phone), as D28 does for the policy.
+- **Nobody watches the cell.** There is no camera yet (D27): pause before anyone enters it, and tell the lab.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

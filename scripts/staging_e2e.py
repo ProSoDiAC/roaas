@@ -1,10 +1,11 @@
 """One whole ROaaS deal on Sepolia with the fake robot, through the staging pair (decision D34).
 
 Runs on a test computer, never on the lab PC, and never touches a real robot: the lab kit's fake controller runs here,
-and the agent runs without --live, so it takes only a robot on this machine, asks for no ENABLE, and accepts only the
-rehearsal terms of staging/crow/ (simulator runs only, pinned to a test signing key).
+and the agent runs without --live, so it takes only a robot on this machine and accepts only the rehearsal terms of
+staging/crow/ (simulator runs only, pinned to a test signing key). By default the agent runs in the lab PC's mode of
+decision D35, `--approval email`: a job runs only once the operator has approved it.
 
-  provider/.venv/bin/python scripts/staging_e2e.py [--case ok|out-of-limits|decline|agent-off] [--by-hand]
+  provider/.venv/bin/python scripts/staging_e2e.py [--case ok|out-of-limits|decline|agent-off] [--by-email | --by-hand]
 
   1. Checks the staging job API (roaas-staging), the staging seller Worker (roaas-seller-staging) and Crow's operators,
      and that no other agent holds the staging connection.
@@ -13,8 +14,10 @@ rehearsal terms of staging/crow/ (simulator runs only, pinned to a test signing 
   4. Runs scripts/crow_inbox_buyer.mts: a throwaway buyer on Sepolia seals a proposal at 199 tUSDC (one below the list
      price) to the staging card and posts it to Crow's request inbox. The buyer is funded from Crow's faucet only once
      an offer has come.
-  5. Answers the request through the seller Worker's API, as the operator does on /inbox: approves it (`ok`), declines
-     it (`decline`), or waits for you on the /inbox page (--by-hand).
+  5. The operator's answer (D35). The staging job API reads the request from the seller Worker and emails the operator
+     (once RESEND_API_KEY and NOTIFY_TO are set on roaas-staging). Then it approves it (`ok`) or declines it
+     (`decline`) through the job API, as `roaas ops approve|decline` does; or it waits for you to click in the email
+     (--by-email) or to answer on the seller Worker's /inbox page (--by-hand).
   6. Follows the deal to its end and prints the time of each stage.
 
 Expected endings: `ok` is Released at the proposed price; `out-of-limits` (J1 = 25 deg), `decline` and `agent-off`
@@ -121,6 +124,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--case", choices=CASES, default="ok")
     ap.add_argument("--by-hand", action="store_true", help="answer the request yourself on the /inbox page")
+    ap.add_argument("--by-email", action="store_true", help="answer the request yourself from the email's link (D35)")
+    ap.add_argument("--approval", choices=["email", "simulator"], default="email",
+                    help="the agent's mode: email (D35, the lab PC's), or simulator (runs every job, as before D35)")
     ap.add_argument("--crow", default=str(Path.home() / "dev" / "crow"), help="Crow's repository, built")
     ap.add_argument("--secrets", default=str(Path.home() / "dev" / "roaas" / "secrets" / "staging.json"))
     ap.add_argument("--keys", default=str(Path.home() / "dev" / "roaas" / "secrets" / "staging" / "keys"),
@@ -140,7 +146,10 @@ def main():
         sys.exit(f"[e2e] no test signing key in {a.keys}")
     work = Path(a.work) if a.work else Path(tempfile.mkdtemp(prefix="roaas-staging-"))
     work.mkdir(parents=True, exist_ok=True)
-    print(f"[e2e] case {a.case}{' (by hand)' if a.by_hand else ''}; logs in {work}")
+    if a.by_hand and a.by_email:
+        sys.exit("[e2e] --by-hand or --by-email, not both")
+    how = " (by hand)" if a.by_hand else " (by email)" if a.by_email else ""
+    print(f"[e2e] case {a.case}{how}, agent approval {a.approval}; logs in {work}")
 
     # 1. The three services, and nobody else on the staging connection.
     st, status = http("GET", f"{API}/api/status")
@@ -171,7 +180,8 @@ def main():
             procs.append(subprocess.Popen(
                 [sys.executable, "-m", "roaas.cli", "agent", "--cloud", API, "--robot-info", str(KIT / "lab_limits_cr3a.json"),
                  "--dashboard-port", str(dash), "--feedback-port", str(feed), "--keys-dir", a.keys,
-                 "--out", str(work / "episodes"), "--crow-operators", OPS],
+                 "--out", str(work / "episodes"), "--crow-operators", OPS,
+                 *(["--approval", "email"] if a.approval == "email" else [])],
                 cwd=work, stdin=subprocess.DEVNULL, stdout=open(agent_log, "w"), stderr=subprocess.STDOUT,
                 env={**env_py, "ROAAS_LAB_TOKEN": lab_token}))
             if not wait_in(agent_log, "connected to", 30):
@@ -212,12 +222,41 @@ def main():
             sys.exit(f"[e2e] the buyer posted no request: see {buyer_log}")
         mark("proposal posted", f"request {request_id[:18]}..., {int(a.price) / 1e6:g} tUSDC")
 
-        # 5. The operator's answer, through the seller Worker's API (as the /inbox page does).
+        # 5. The operator's answer (D35): through the job API, which read the request from the seller Worker.
         seen = {}
         if a.by_hand:
             print(f"[e2e] open {SELLER}/inbox, type the staging approval credential, and approve or decline the request")
-        else:
-            row, end = None, time.time() + (180 if a.case in ("ok", "decline") else offer_wait)
+        elif a.case in ("ok", "decline"):
+            row, end = None, time.time() + 180
+            while time.time() < end and buyer.poll() is None:
+                st, rows = http("GET", f"{API}/api/lab/inbox", token=lab_token)
+                row = next((r for r in rows if r.get("id") == request_id), None) if st == 200 and isinstance(rows, list) else None
+                if row:
+                    break
+                tail(agent_log, seen, "agent |")
+                time.sleep(3)
+            if not row or row.get("state") != "pending":
+                sys.exit(f"[e2e] the job API did not list the request as pending: {row}; see {agent_log}")
+            mark("emailed to the operator", f"proposed {row['proposed']}, our price {row['catalogue']}")
+            if a.by_email:
+                print("[e2e] open the email \"[ROaaS] proposal: ...\" and click Approve (or Decline) on its page")
+                end = time.time() + 900
+                while time.time() < end and buyer.poll() is None:
+                    st, rows = http("GET", f"{API}/api/lab/inbox", token=lab_token)
+                    row = next((r for r in rows if r.get("id") == request_id), row) if st == 200 and isinstance(rows, list) else row
+                    if row.get("state") not in ("pending", "deciding"):
+                        break
+                    time.sleep(3)
+                mark(f"{row.get('state')} {row.get('via') or ''}".strip(), json.dumps(row)[:200])
+            else:
+                verb = "approve" if a.case == "ok" else "decline"
+                t = time.time()
+                st, ans = http("POST", f"{API}/api/lab/inbox/{request_id}/{verb}", token=lab_token, timeout=60)
+                mark(f"{verb}d", f"HTTP {st} in {time.time() - t:.1f} s: {json.dumps(ans)[:200]}")
+                if st != 200:
+                    sys.exit("[e2e] the answer failed (a CPU-limit error of the seller Worker shows here as 502)")
+        if not a.by_hand and not a.by_email and a.case not in ("ok", "decline"):   # no offer expected: watch the seller
+            row, end = None, time.time() + offer_wait
             while time.time() < end and buyer.poll() is None:
                 st, page = http("GET", f"{SELLER}/requests", token=approver)
                 row = next((r for r in page.get("items", []) if r.get("requestId") == request_id), None) if st == 200 else None
@@ -228,17 +267,7 @@ def main():
                     break
                 tail(agent_log, seen, "agent |")
                 time.sleep(3)
-            if a.case in ("ok", "decline"):
-                if not row or row.get("status") != "pending":
-                    sys.exit(f"[e2e] the request was not held for approval: {row}; see {agent_log}")
-                verb = "approve" if a.case == "ok" else "decline"
-                t = time.time()
-                st, ans = http("POST", f"{SELLER}/requests/{request_id}/{verb}", body={"by": "staging_e2e"},
-                               token=approver, timeout=60)
-                mark(f"{verb}d", f"HTTP {st} in {time.time() - t:.1f} s: {json.dumps(ans)[:200]}")
-                if st != 200:
-                    sys.exit("[e2e] the seller Worker refused the answer (a CPU-limit error shows here as 503)")
-            elif row:
+            if row:
                 mark("request listed", f"status {row.get('status')}")
 
         # 6. Follow the deal to its end.
@@ -252,6 +281,9 @@ def main():
                 except ValueError:
                     print(f"  buyer | {line[:220]}")
                     continue
+                if "RUN APPROVED BY EMAIL" in agent_log.read_text(errors="replace") and "run approved" not in seen:
+                    seen["run approved"] = True
+                    mark("run approved by email", "the agent ran it without ENABLE after its warning")
                 for key in ("offerFound", "funded", "error"):
                     if key in ev:
                         mark({"offerFound": "offer found", "funded": "funded", "error": "buyer error"}[key],

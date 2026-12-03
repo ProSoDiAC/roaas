@@ -85,7 +85,7 @@ offers and delivers through our job API. It serves:
 | Variable | `SELLER_PAYOUT` | The selling address, printed by the first run (D33: payout = selling address) |
 | Secret | `ROAAS_JOB_API_KEY` | The job API's `ADAPTER_KEY` |
 | Secret | `ROAAS_QUOTE_CREDENTIALS` | The quote credentials, comma-separated |
-| Secret | `ROAAS_INBOX_APPROVERS` | The operator's credential for `/inbox` |
+| Secret | `ROAAS_INBOX_APPROVERS` | The operator's credential for `/inbox`; the job API's deploy also sets the first one as its `INBOX_APPROVER` (D35, approval by email) |
 | Secret | `ROAAS_SELLER_OWNER_KEY` | The owner key; the deploy never reads it |
 
 **The first run** has `make_key` ticked. The workflow makes the selling key in memory, only if the Worker has none,

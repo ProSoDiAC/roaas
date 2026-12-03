@@ -68,9 +68,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ADAPTER_KEY: ${{ secrets.STAGING_ADAPTER_KEY }}
           LAB_TOKEN: ${{ secrets.STAGING_LAB_TOKEN }}
+          INBOX_APPROVERS: ${{ secrets.STAGING_INBOX_APPROVERS }}
         run: |
-          test -n "$ADAPTER_KEY" && test -n "$LAB_TOKEN" || { echo "STAGING_ADAPTER_KEY or STAGING_LAB_TOKEN is not set"; exit 1; }
-          node -e 'process.stdout.write(JSON.stringify({ ADAPTER_KEY: process.env.ADAPTER_KEY, LAB_TOKEN: process.env.LAB_TOKEN }))' \
+          test -n "$ADAPTER_KEY" && test -n "$LAB_TOKEN" && test -n "$INBOX_APPROVERS" || { echo "a STAGING_ secret is not set"; exit 1; }
+          # INBOX_APPROVER (D35): the first of the seller Worker's approval credentials
+          node -e 'process.stdout.write(JSON.stringify({ ADAPTER_KEY: process.env.ADAPTER_KEY, LAB_TOKEN: process.env.LAB_TOKEN,
+            INBOX_APPROVER: process.env.INBOX_APPROVERS.split(",")[0].trim() }))' \
             | (cd cloud && npx wrangler secret bulk --config ../staging/wrangler.jsonc)
       - name: Check its status page
         run: curl -fsS -A "roaas-deploy/1" "$STAGING_API/api/status"

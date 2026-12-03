@@ -19,7 +19,7 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D34);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D35);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-03)
@@ -47,6 +47,9 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
     `roaas-ops`, whose key exists only as a GitHub secret (D29). The lab PC verifies it and keeps only the public
     key.
     Current limits: speed at most 75%, at most 10 runs a day, a 10 s warning.
+  - `--approval email` (D35, the user's choice for now): no ENABLE; the operator approves each job from a one-time
+    link in an email (a proposal read from Crow's inbox, or the funded job); speed at most 75%, a 10 s warning.
+    The lab PC's `start-agent.ps1` takes the mode from `C:\roaas\approval-mode.txt`.
   - The operator's pause and off-duty switches hold funded jobs in the cloud.
 - **Price proposals (D30):** a buyer may add `options.offerPrice` (below the list) or a shorter
   `options.deliverWithinSec` to a quote; the operator accepts or refuses from a one-time link in an email (or

@@ -42,8 +42,65 @@ def call(base, method, path, body=None, key=ADAPTER_KEY, headers=None):
         return e.code, e.read()
 
 
+class FakeSeller:
+    """Crow's seller Worker as the job API sees it for approval by email (D35): GET /requests, POST approve|decline."""
+    APPROVER = "test-approver"
+
+    def __init__(self):
+        import http.server
+        self.items, self.calls = [], []
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def answer(self, code, body):
+                raw = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def authorized(self):
+                return self.headers.get("authorization") == f"Bearer {FakeSeller.APPROVER}"
+
+            def do_GET(self):
+                if self.path != "/requests" or not self.authorized():
+                    return self.answer(401, {"type": "unauthorized"})
+                self.answer(200, {"items": outer.items})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+                m = re.match(r"^/requests/(0x[0-9a-f]{64})/(approve|decline)$", self.path)
+                if not m or not self.authorized():
+                    return self.answer(401, {"type": "unauthorized"})
+                outer.calls.append((m.group(1), m.group(2), body))
+                it = next((i for i in outer.items if i["requestId"] == m.group(1)), None)
+                if it is None or it["status"] != "pending":
+                    return self.answer(409, {"type": "invalid_state", "detail": "not pending"})
+                if m.group(2) == "decline":
+                    it["status"] = "declined"
+                    return self.answer(200, {"requestId": it["requestId"], "status": "declined"})
+                it.update(status="offered", commitmentId="0x" + "c5" * 32, price=it["proposed"])
+                self.answer(200, {"requestId": it["requestId"], "status": "offered", "commitmentId": it["commitmentId"],
+                                  "price": it["price"]})
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), H)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
 @pytest.fixture(scope="module")
-def cloud(tmp_path_factory):
+def seller():
+    s = FakeSeller()
+    yield s
+    s.server.shutdown()
+
+
+@pytest.fixture(scope="module")
+def cloud(tmp_path_factory, seller):
     port = free_port()
     WRANGLER_LOG["path"] = tmp_path_factory.mktemp("wrangler-log") / "wrangler.log"
     log = open(WRANGLER_LOG["path"], "w")
@@ -55,7 +112,8 @@ def cloud(tmp_path_factory):
          "--var", "LOG_NOTIFY_BODY:1",                     # the proposal emails' links, read back from the log
          # the public https address the deployed Worker would have (links in deliveries must be https)
          "--var", "PUBLIC_BASE:https://roaas-dev.example.workers.dev",
-         "--var", f"PRICING_JSON:{json.dumps(PRICING)}"],
+         "--var", f"PRICING_JSON:{json.dumps(PRICING)}",
+         "--var", f"SELLER_URL:{seller.url}", "--var", f"INBOX_APPROVER:{FakeSeller.APPROVER}"],
         cwd=REPO / "cloud", stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
     base = f"http://127.0.0.1:{port}"
     t0 = time.time()
@@ -324,6 +382,105 @@ def test_a_shorter_window_also_waits_for_the_operator(cloud, agent):
     scope = proposal_scope("short", "44" * 16)
     code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope, "options": {"deliverWithinSec": 3 * 3600}})
     assert code == 503 and json.loads(body)["proposal"]["offerPrice"] == "22000000"
+
+
+# ------------------------------------------------------------------------------------------------ approval by email (D35)
+def logged_link(kind, after=0):
+    """The newest /<kind>/<token> link in the Worker's log after offset `after` (emails are logged in local tests)."""
+    for _ in range(60):
+        found = re.findall(rf"/{kind}/([A-Za-z0-9_-]{{43}})", WRANGLER_LOG["path"].read_text(errors="replace")[after:])
+        if found:
+            return found[-1]
+        time.sleep(0.5)
+    pytest.fail(f"no /{kind}/ link in the Worker's log")
+
+
+def wait_accepting(cloud, seconds=40):
+    """Earlier tests connect as the agent themselves; the real agent reconnects within seconds."""
+    t0 = time.time()
+    while time.time() - t0 < seconds:
+        if json.loads(call(cloud, "GET", "/api/status", key=None)[1]).get("accepting"):
+            return
+        time.sleep(0.5)
+    pytest.fail("the agent did not come back")
+
+
+def test_a_request_from_crows_inbox_is_approved_from_the_email(cloud, agent, seller):
+    wait_accepting(cloud)
+    scope = proposal_scope("inbox", "44" * 16)
+    rid = "0x" + "a1" * 32
+    expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+    seller.items.append({"requestId": rid, "status": "pending", "buyer": "0x" + "BB" * 20, "scope": scope,
+                         "proposed": {"token": PRICING["token"], "amount": "21000000"},
+                         "catalogue": {"token": PRICING["token"], "amount": "22000000"},
+                         "receivedAt": expires, "expiresAt": expires})
+    log_at = len(WRANGLER_LOG["path"].read_text(errors="replace"))
+    code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope})     # the seller Worker prices it first
+    assert code == 200, body
+    quote = json.loads(body)
+    token = logged_link("r", log_at)                                         # read within seconds, then emailed
+    rows = json.loads(lab_call(cloud, "GET", "/api/lab/inbox")[1])
+    assert [(r["id"], r["state"], r["proposed"], r["buyer"]) for r in rows] == [(rid, "pending", "21000000", "0x" + "bb" * 20)]
+    code, page = call(cloud, "GET", f"/r/{token}", key=None)                 # the link only shows the page
+    assert code == 200 and b"21 tUSDC" in page and b"22 tUSDC" in page and b"Approve" in page and seller.calls == []
+    code, page = form(cloud, f"/r/{token}", {"decision": "approve"})
+    assert code == 200 and b"Approved" in page and b"0x" + b"c5" * 32 in page, page
+    assert [(c[0], c[1]) for c in seller.calls] == [(rid, "approve")] and "by email" in seller.calls[0][2]["by"]
+    assert form(cloud, f"/r/{token}", {"decision": "decline"})[0] == 410    # one use
+    row = json.loads(lab_call(cloud, "GET", "/api/lab/inbox")[1])[0]
+    assert (row["state"], row["via"], row["commitmentId"]) == ("approved", "by email", "0x" + "c5" * 32)
+
+    # The buyer funds that offer: the job arrives already approved (paused, so the simulator agent does not run it).
+    assert lab_call(cloud, "POST", "/api/lab/ops/pause", {})[0] == 200
+    try:
+        cid = "0x" + "c5" * 32
+        code, body = call(cloud, "POST", "/api/crow/jobs", {"commitmentId": cid, "quoteId": quote["quoteId"], "scope": scope},
+                          headers={"Idempotency-Key": cid})
+        assert code == 200, body
+        job_id = json.loads(body)["jobId"]
+        jobs = {j["id"]: j for j in json.loads(lab_call(cloud, "GET", "/api/lab/jobs")[1])}
+        assert jobs[job_id]["approved_by"] == "proposal approved by email"
+        log = WRANGLER_LOG["path"].read_text(errors="replace")
+        assert "You approved its proposal (by email" in log
+        assert lab_call(cloud, "POST", f"/api/lab/jobs/{job_id}/decline", {"reason": "test"})[0] == 200
+    finally:
+        lab_call(cloud, "POST", "/api/lab/ops/resume", {})
+
+
+def test_a_declined_request_and_a_job_approved_from_the_lab_pc(cloud, agent, seller):
+    wait_accepting(cloud)
+    scope = proposal_scope("inbox-decline", "55" * 16)
+    rid = "0x" + "a2" * 32
+    expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+    seller.items.append({"requestId": rid, "status": "pending", "buyer": "0x" + "cc" * 20, "scope": scope,
+                         "proposed": {"token": PRICING["token"], "amount": "22000000"},
+                         "catalogue": {"token": PRICING["token"], "amount": "22000000"},
+                         "receivedAt": expires, "expiresAt": expires})
+    log_at = len(WRANGLER_LOG["path"].read_text(errors="replace"))
+    code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope})
+    assert code == 200, body
+    logged_link("r", log_at)
+    code, body = lab_call(cloud, "POST", f"/api/lab/inbox/{rid}/decline", {})
+    assert code == 200 and json.loads(body)["state"] == "declined", body
+    assert seller.calls[-1][:2] == (rid, "decline")
+    assert lab_call(cloud, "POST", f"/api/lab/inbox/{rid}/approve", {})[0] == 409
+
+    # A funded job nobody approved yet (a direct quote): `roaas ops approve <job>` approves it.
+    quote = json.loads(call(cloud, "POST", "/api/crow/quote", {"scope": scope})[1])        # a paused lab quotes nothing
+    assert lab_call(cloud, "POST", "/api/lab/ops/pause", {})[0] == 200
+    try:
+        cid = "0x" + "d5" * 32
+        job_id = json.loads(call(cloud, "POST", "/api/crow/jobs", {"commitmentId": cid, "quoteId": quote["quoteId"],
+                                                                   "scope": scope}, headers={"Idempotency-Key": cid})[1])["jobId"]
+        jobs = {j["id"]: j for j in json.loads(lab_call(cloud, "GET", "/api/lab/jobs")[1])}
+        assert jobs[job_id]["approved_by"] is None
+        code, body = lab_call(cloud, "POST", f"/api/lab/jobs/{job_id}/approve", {})
+        assert code == 200 and json.loads(body) == {"ok": True, "pushed": False}, body       # paused: not sent yet
+        jobs = {j["id"]: j for j in json.loads(lab_call(cloud, "GET", "/api/lab/jobs")[1])}
+        assert jobs[job_id]["approved_by"] == "roaas ops"
+        assert lab_call(cloud, "POST", f"/api/lab/jobs/{job_id}/decline", {"reason": "test"})[0] == 200
+    finally:
+        lab_call(cloud, "POST", "/api/lab/ops/resume", {})
 
 
 def test_lab_offline_means_no_quotes_and_jobs_wait(cloud, agent):

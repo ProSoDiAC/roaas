@@ -89,7 +89,7 @@ export function emailText(p: Json, ourDeliverSec: number, link: string, statusUr
     `Or on the lab PC: roaas ops accept ${p.id} (or refuse ${p.id}).`,
     '',
     'If you accept, the buyer asks for the quote again and gets an offer at the proposed price; after funding, the',
-    'job is approved at the arm as usual (ENABLE, or the signed policy in automatic mode).',
+    'run is approved as the lab PC\'s mode says (ENABLE at the arm, the link in the funded email, or the signed policy).',
     `The buyer follows the proposal at ${statusUrl}`,
   ];
   return lines.join('\n');
@@ -126,5 +126,5 @@ export function decisionPage(p: Json, ourDeliverSec: number): Response {
 <dt>Decide before</dt><dd>${esc(new Date(Number(p.expires_ms)).toISOString())}</dd></dl>
 <form method="post"><button class="ok" name="decision" value="accept">Accept</button>
 <button class="no" name="decision" value="refuse">Refuse</button></form>
-<p class="note">Accepting moves nothing and charges nothing: the buyer then asks again, gets an offer at this price, and funds it. The run is still approved at the arm, or by the signed policy in automatic mode.</p>`);
+<p class="note">Accepting moves nothing and charges nothing: the buyer then asks again, gets an offer at this price, and funds it. The run is still approved as the lab PC's mode says: ENABLE at the arm, the link in the funded email, or the signed policy.</p>`);
 }

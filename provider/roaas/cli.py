@@ -192,6 +192,11 @@ def cmd_agent(a):
         policy = approvals.Automatic(counter_file=Path(a.out) / "auto-runs.json")
         print(f"[agent] AUTOMATIC MODE: no ENABLE. Rules: the robot's signed policy (administrator key "
               f"{policies.key_id(policy_key)[:24]}...). Pause with `roaas ops pause` before anyone enters the cell.")
+    elif a.approval == "email":
+        policy = approvals.EmailApproved()
+        print(f"[agent] APPROVAL BY EMAIL: no ENABLE. A job runs once the operator approves it from the email's link, "
+              f"after a {policy.warning_s:g} s warning, at speed_factor {policy.max_speed} at most. "
+              f"Pause with `roaas ops pause` before anyone enters the cell.")
     else:
         policy = "on-site-job" if a.live else approvals.SimulatorOnly()
     agent = LabAgent(cloud=a.cloud, token=token, robot_info=json.loads(Path(a.robot_info).read_text(encoding="utf-8")),
@@ -327,7 +332,7 @@ def cmd_ops(a):
         print(f"  agent online: {st['online']}   robot ready: {st['ready']}   on duty: {st['on_duty']}   "
               f"paused: {st.get('paused')}   queue: {st['queue']}   last seen: {st['last_seen_s']} s ago")
         if st.get("approval"):
-            mode = "AUTOMATIC (no ENABLE)" if st["approval"] == "auto" else st["approval"]
+            mode = {"auto": "AUTOMATIC (no ENABLE)", "email": "BY EMAIL (no ENABLE)"}.get(st["approval"], st["approval"])
             pv = st.get("policy_version")
             print(f"  approval: {mode}" + (f"   signed policy: v{pv}" if pv else
                                            ("   signed policy: NONE (no automatic runs)" if st["approval"] == "auto" else "")))
@@ -343,6 +348,8 @@ def cmd_ops(a):
             print(f"{j['id']}  {j['state']:<17} due {due}  {j['commitment_id'][:14]}…  {(j.get('detail') or '')[:60]}")
     elif a.action in ("open", "close", "pause", "resume"):
         show_status(call("POST", f"/api/lab/ops/{a.action}"))
+    elif a.action == "decline" and a.job and a.job.startswith("0x"):
+        print(call("POST", f"/api/lab/inbox/{a.job}/decline"))
     elif a.action in ("retry", "decline"):
         if not a.job:
             sys.exit(f"[ops] {a.action} needs a job id (see `roaas ops queue`)")
@@ -368,6 +375,20 @@ def cmd_ops(a):
         if not a.job:
             sys.exit(f"[ops] {a.action} needs a proposal id (see `roaas ops proposals`)")
         print(call("POST", f"/api/lab/proposals/{a.job}/{a.action}"))
+    elif a.action == "inbox":
+        rows = call("GET", "/api/lab/inbox")
+        if not rows:
+            print("no requests from Crow's inbox")
+        for r in rows:
+            print(f"{r['id'][:18]}…  {r['state']:<9} {_tokens(r['proposed'])} (ours {_tokens(r['catalogue'])})  "
+                  f"buyer {r['buyer'][:10]}…  until {r['expiresAt'][:16]}Z  {(r.get('detail') or '')[:50]}")
+    elif a.action == "approve":
+        if not a.job:
+            sys.exit("[ops] approve needs a request id (0x…, see `roaas ops inbox`) or a job id (see `roaas ops queue`)")
+        if a.job.startswith("0x"):
+            print(call("POST", f"/api/lab/inbox/{a.job}/approve"))
+        else:
+            print(call("POST", f"/api/lab/jobs/{a.job}/approve"))
 
 
 def _tokens(base_units: str, decimals: int = 6) -> str:
@@ -448,8 +469,9 @@ def main(argv=None):
     p.add_argument("--off-duty", action="store_true", help="connect, but accept no quotes")
     p.add_argument("--crow-operators", default="https://api.crow.direct,https://api2.crow.direct",
                    help="Crow operators the agent reads each deal's terms from (comma-separated)")
-    p.add_argument("--approval", choices=["on-site", "auto"], default="on-site",
-                   help="on-site: the operator types ENABLE <code> for each job (default); auto: no ENABLE (D27)")
+    p.add_argument("--approval", choices=["on-site", "auto", "email"], default="on-site",
+                   help="on-site: the operator types ENABLE <code> for each job (default); auto: no ENABLE, the "
+                        "signed policy decides (D27); email: no ENABLE, the operator approves each job by email (D35)")
     p.add_argument("--policy-key", help="auto: file with the administrator's public key (ed25519:...), D28")
     p.set_defaults(func=cmd_agent)
     p = sub.add_parser("policy", help="the robot's signed policy for automatic runs (D28)")
@@ -472,8 +494,9 @@ def main(argv=None):
     p.set_defaults(func=cmd_policy)
     p = sub.add_parser("ops")
     p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline",
-                                      "proposals", "accept", "refuse", "test-email"])
-    p.add_argument("job", nargs="?", help="a job id (retry, decline) or a proposal id (accept, refuse)")
+                                      "proposals", "accept", "refuse", "test-email", "inbox", "approve"])
+    p.add_argument("job", nargs="?", help="a job id (retry, decline, approve), a proposal id (accept, refuse) or a "
+                                          "request id from Crow's inbox, 0x… (approve, decline)")
     p.add_argument("--cloud", **_cloud_arg(), help="base URL of the job API (default: $ROAAS_CLOUD)")
     p.add_argument("--reason", help="for decline: why (sent to the operator's email log)")
     p.add_argument("--token-env", default="ROAAS_LAB_TOKEN")

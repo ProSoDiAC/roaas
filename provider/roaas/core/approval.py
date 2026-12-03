@@ -3,7 +3,8 @@
 - OnSiteConsole: prints the program; the operator at the robot types ENABLE (today's kit behaviour).
 - SimulatorOnly: approves without asking, but only for a robot on this machine (the fake controller).
 - Never: dry runs; always declines.
-An `auto` policy for real robots comes later (it needs the cell's interlocks and the camera check).
+- Automatic (D27, D28): no ENABLE; the robot's signed policy decides which buyers run.
+- EmailApproved (D35): no ENABLE; the operator approves each job from a one-time link in an email.
 """
 from __future__ import annotations
 
@@ -187,4 +188,46 @@ class Automatic:
         self._show("\n  ######## AUTOMATIC RUN: the arm starts in %d s ########\n%s\n"
                    "  To stop it: emergency stop, or `roaas ops pause` now." % (w, program_text))
         self._sleep(w)
+        return True
+
+
+class EmailApproved:
+    """Approval by email (decision D35): no ENABLE at the arm. The operator approves each job from a one-time link
+    in an email: the proposal's (before the offer, through Crow's request inbox) or the funded job's. The cloud then
+    sends the job marked `approved: {"by": "operator", "via": ...}`; a job without that mark waits, and the link
+    releases it. The mark comes from the cloud: these guards are what the lab PC keeps in its own hands.
+
+    The arm may move with nobody at it, so the guards of automatic mode that need no policy apply:
+
+    - the order's speed_factor may not exceed `max_speed` (refused at quote time too, never clamped);
+    - the operator must be on duty and not paused (checked by the agent before the warning and after it);
+    - a warning of `warning_s` is shown on the lab PC before the arm is enabled.
+
+    The lab's own limits, the deal's terms read from Crow and the deadline checks apply as in every mode.
+    """
+    name = "email"
+    MAX_SPEED = 75              # as automatic mode (D27)
+    WARNING_S = 10
+
+    def __init__(self, *, max_speed: int = MAX_SPEED, warning_s: float = WARNING_S, show: Callable[[str], None] = print,
+                 sleep: Callable[[float], None] = None):
+        import time as _time
+        self.max_speed, self.warning_s, self._show, self._sleep = max_speed, warning_s, show, sleep or _time.sleep
+
+    def quote_error(self, task) -> str:
+        """Why a quote for this task is refused in this mode ('' when it may be quoted)."""
+        speed = int(task.params.get("speed_factor", 100))
+        if speed > self.max_speed:
+            return f"speed_factor {speed} is above the lab's limit for runs approved by email ({self.max_speed})"
+        return ""
+
+    @staticmethod
+    def approved(job: dict) -> bool:
+        a = job.get("approved")
+        return isinstance(a, dict) and a.get("by") == "operator"
+
+    def request(self, program_text: str, host: str) -> bool:
+        self._show("\n  ######## RUN APPROVED BY EMAIL: the arm starts in %g s ########\n%s\n"
+                   "  To stop it: emergency stop, or `roaas ops pause` now." % (self.warning_s, program_text))
+        self._sleep(self.warning_s)
         return True

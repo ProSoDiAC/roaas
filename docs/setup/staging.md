@@ -39,13 +39,15 @@ From the repository, on the test computer, with Crow's repository built in `~/de
 
 ```bash
 provider/.venv/bin/python scripts/staging_e2e.py                     # a whole deal: must end Released
+provider/.venv/bin/python scripts/staging_e2e.py --by-email          # you click Approve in the email (D35)
 provider/.venv/bin/python scripts/staging_e2e.py --by-hand           # you approve on the staging /inbox page
 provider/.venv/bin/python scripts/staging_e2e.py --case out-of-limits   # J1 = 25 deg: no offer
 provider/.venv/bin/python scripts/staging_e2e.py --case decline        # the operator declines: no offer
 provider/.venv/bin/python scripts/staging_e2e.py --case agent-off      # the agent is off: the proposal is dropped
 ```
 
-It prints each stage with its time and ends `PASSED` or `FAILED`; logs, the order and the episode stay in the work
+The agent runs as the lab PC does with approval by email (D35, `--approval email`; `--approval simulator` runs every
+job as before). It prints each stage with its time and ends `PASSED` or `FAILED`; logs, the order and the episode stay in the work
 directory it names. A run of the `ok` case takes one grant from Crow's faucet (test tokens), so keep to a few runs a
 day.
 

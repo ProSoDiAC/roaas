@@ -332,3 +332,67 @@ def test_auto_mode_needs_the_administrator_key(tmp_path):
                            cwd=tmp_path, capture_output=True, text=True, timeout=60,
                            env=dict(os.environ, ROAAS_LAB_TOKEN="x", PYTHONPATH=str(REPO / "provider")))
         assert r.returncode != 0 and message in r.stderr, r.stdout + r.stderr
+
+
+# ------------------------------------------------------------------------------------------------ approval by email (D35)
+def email_mode(**kw):
+    return approval.EmailApproved(show=lambda s: None, sleep=lambda s: None, **kw)
+
+
+def approved(j, via="by email"):
+    return dict(j, approved={"by": "operator", "via": via, "at": 0})
+
+
+def test_email_mode_runs_an_approved_job_without_enable(fake_robot, robot_info, signer, tmp_path):
+    shown = []
+    pol = approval.EmailApproved(show=shown.append, sleep=lambda s: None)
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path / "ep", policy=pol)
+    (tmp_path / "ep").mkdir()
+    a.run_job(approved(job(order=ORDER_75)))
+    assert [s for s, _ in states(sent)] == ["claimed", "awaiting_approval", "running"], states(sent)
+    assert len(uploads) == 2 and "RUN APPROVED BY EMAIL: the arm starts in 10 s" in shown[0]
+
+
+def test_email_mode_holds_a_job_nobody_approved(fake_robot, robot_info, signer, tmp_path):
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path / "ep", policy=email_mode())
+    (tmp_path / "ep").mkdir()
+    for j in (job(order=ORDER_75), dict(job(order=ORDER_75), approved=None),
+              dict(job(order=ORDER_75), approved={"by": "someone else"})):
+        a.seen.add(j["id"])
+        a.run_job(j)
+        assert states(sent)[-1] == ("awaiting_approval", "waiting for the operator's approval by email")
+        assert j["id"] not in a.seen                                     # sent again, approved, after the click
+    assert uploads == [] and list((tmp_path / "ep").iterdir()) == []
+
+
+def test_email_mode_speed_limit_at_quote_and_job_time(fake_robot, robot_info, signer, tmp_path):
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=email_mode())
+    assert a.validate(ORDER_75.decode())["ok"] is True
+    v = a.validate(ORDER.decode())                                       # speed_factor 100
+    assert v["ok"] is False and v["errors"] == ["speed_factor 100 is above the lab's limit for runs approved by email (75)"]
+    a.run_job(approved(job(order=ORDER)))
+    assert states(sent)[-1][0] == "declined" and "above the lab's limit" in states(sent)[-1][1] and uploads == []
+
+
+@pytest.mark.parametrize("answers", [[{"on_duty": True, "paused": True}],
+                                     [{"on_duty": True, "paused": False}, {"on_duty": True, "paused": True}]])
+def test_email_mode_pause_wins_before_and_after_the_warning(fake_robot, robot_info, signer, tmp_path, answers):
+    it = iter(answers)
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path / "ep", policy=email_mode(),
+                                  operator_state=lambda: next(it))
+    (tmp_path / "ep").mkdir()
+    j = approved(job(order=ORDER_75))
+    a.seen.add(j["id"])
+    a.run_job(j)
+    last = states(sent)[-1]
+    assert last[0] == "awaiting_approval" and "paused" in last[1], last
+    assert j["id"] not in a.seen and uploads == [] and list((tmp_path / "ep").iterdir()) == []
+
+
+def test_other_modes_ignore_the_cloud_s_approval_mark(fake_robot, robot_info, signer, tmp_path):
+    asked = []
+    pol = Recorder(tmp_path)
+    pol.request = lambda text, host: asked.append(text) or False          # the operator does not type ENABLE
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, policy=pol)
+    a.run_job(approved(job(order=ORDER_75)))
+    assert asked and "running" not in [s for s, _ in states(sent)] and uploads == []
