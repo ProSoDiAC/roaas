@@ -24,12 +24,12 @@ flowchart LR
   end
 
   subgraph Crow["Crow (Sepolia testnet)"]
-    A["Seller adapter<br/>hosted by Crow<br/>checks the credential"]
-    O["Operators<br/>api.crow.direct, api2"]
+    O["Operators<br/>api.crow.direct, api2<br/>(+ request inbox)"]
     J["Adjudicators<br/>run the deal's checks"]
   end
 
   subgraph CF["Cloudflare (Workers free plan)"]
+    A["Crow's seller Worker (D33)<br/>roaas-seller.roaas-cloud.workers.dev<br/>selling key, card, /inbox"]
     W["ROaaS Worker<br/>roaas.roaas-cloud.workers.dev"]
     D[("Durable Object, one per robot<br/>quotes, job queue, files,<br/>signed policy, operator switches")]
     W --- D
@@ -46,20 +46,23 @@ flowchart LR
     S["roaas-ops (private)<br/>policies + signing workflow"]
   end
 
-  B -- "quote, pay" --> A
+  B -- "reads the card; quote<br/>(credential)" --> A
+  B -- "sealed proposal, pay" --> O
+  A -- "reads the inbox" --> O
   A -- "quote, start, result<br/>(ADAPTER_KEY)" --> W
   A -- "offer, delivery" --> O
   O --- J
   L -- "one outbound WebSocket<br/>(LAB_TOKEN)" --> W
   L -- "reads each deal's terms" --> O
   P -- "deploys" --> W
+  P -- "deploys (by hand)" --> A
   S -- "publishes signed policy<br/>(ADMIN_TOKEN)" --> W
   P -. "git pull" .-> L
 ```
 
 | Piece | Runs on | Job |
 | --- | --- | --- |
-| **Seller adapter** | Crow's Cloudflare | Talks to buyers and to Crow. It serves quotes only to buyers holding one of our credentials (`quoteAuth`). Its settings are `crow/seller.json` and `crow/template.json` |
+| **Seller Worker** (Crow's own code, D33) | Our Cloudflare | Talks to buyers and to Crow, and holds the selling key. It publishes our card, reads Crow's request inbox (each proposal waits for the operator on its `/inbox` page), serves direct quotes only to holders of one of our credentials, offers and delivers. Its settings are `crow/seller.json` and `crow/template.json`, deployed by `.github/workflows/seller-worker.yml` |
 | **Worker + Durable Object** | Our Cloudflare | The job API. It keeps quotes and the job queue, receives deliveries, holds the robot's signed policy and the operator's switches, and refuses quotes when the robot is not ready |
 | **Lab agent** | Lab PC | It connects out, and nothing in the lab is reachable from the internet. It checks every order against the robot's own limits and runs approved jobs. It records, signs and checks the delivery before upload |
 | **`roaas` (public repo)** | GitHub | The code. Every change to `main` is tested and deployed by `.github/workflows/deploy.yml` |
@@ -71,7 +74,7 @@ flowchart LR
 sequenceDiagram
   autonumber
   participant B as Buyer
-  participant A as Seller adapter (Crow)
+  participant A as Seller Worker (Crow's code, ours)
   participant W as ROaaS Worker
   participant L as Lab agent
   participant R as Robot
@@ -131,11 +134,14 @@ flowchart TB
 
 | Secret | Used by | Kept in | People's copy |
 | --- | --- | --- | --- |
-| `ADAPTER_KEY` | Crow's adapter → Worker | Worker secret; Crow's adapter (`ROAAS_JOB_API_KEY`) | User's backup |
+| `ADAPTER_KEY` | Seller Worker → job API | Both Workers' secrets (`ROAAS_JOB_API_KEY` in the seller Worker); `roaas` secret `ROAAS_JOB_API_KEY` | User's backup |
 | `LAB_TOKEN` | Lab agent, `roaas ops` | Worker secret; typed at the lab PC | User's backup |
 | `ADMIN_TOKEN` | Signing workflow → Worker | Worker secret; `roaas-ops` secret | None (rotate if lost) |
 | Policy signing key | Signing workflow | `roaas-ops` secret only | None, on purpose |
-| Quote credentials | Buyers → Crow's adapter | Crow's adapter (`ROAAS_QUOTE_CREDENTIALS`); each buyer has its own | User's backup |
+| Quote credentials | Buyers → seller Worker's `/quote` | Seller Worker (`QUOTE_CREDENTIALS`); `roaas` secret `ROAAS_QUOTE_CREDENTIALS`; each buyer has its own | User's backup |
+| Selling key (`HOLDBACK_KEY`) | Seller Worker: signs offers and deliveries; its address is paid (D33) | Seller Worker secret only, made there by the workflow | None, on purpose |
+| Inbox approval credential | The operator, on the seller Worker's `/inbox` page | Seller Worker (`INBOX_APPROVERS`); `roaas` secret `ROAAS_INBOX_APPROVERS` | User's backup |
+| Owner key | Exports the seller Worker's journal | `roaas` secret `ROAAS_SELLER_OWNER_KEY` only | None, on purpose |
 | `CLOUDFLARE_API_TOKEN` | Deploy workflow | `roaas` secret | None (new one from the dashboard) |
 | Robot signing key | Lab agent (signs recordings) | Lab PC | User's backup |
 
@@ -146,7 +152,7 @@ policy key's public line is in `roaas-ops/admin-policy.pub`.
 
 | Layer | What it stops |
 | --- | --- |
-| Quote credential at Crow's adapter | Strangers asking for quotes |
+| Quote credential at the seller Worker; the operator's approval on `/inbox` for proposals | Strangers getting offers |
 | Buyer listed in the signed policy | A leaked credential, or a misconfigured adapter |
 | Lab limits checked on the lab PC | Orders outside the envelope (rejected, never clamped) |
 | Policy speed cap (75%) and runs a day (10) | Fast or repeated runs without a person |

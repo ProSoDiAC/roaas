@@ -1,0 +1,77 @@
+# Deploys Crow's own seller Worker on our Cloudflare account (decision D33), from GitHub, never from a personal
+# computer (D29). Crow's adapter core inside it keeps the selling key, answers Crow's request inbox (manual approval on
+# its /inbox page) and quotes, offers and delivers through our job API (crow/seller.json).
+#
+# Run by hand only: Actions -> "Seller Worker" -> Run workflow, type DEPLOY SELLER WORKER.
+#   - make_key, the first time only: makes the selling key (HOLDBACK_KEY) in memory if the Worker has none; its address
+#     is printed and becomes the payout address. Then set the repository variable SELLER_PAYOUT to it.
+#   - Run again after a change to crow/seller.json, crow/template.json or the pins below.
+#
+# Repository variables (public): SELLER_HOST (roaas-seller.roaas-cloud.workers.dev), SELLER_OWNER (the owner key's
+# address: its signature exports the Worker's journal), SELLER_PAYOUT (the selling address, after the first run).
+# Repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (as deploy.yml), and the Worker's credentials,
+# uploaded on every run: ROAAS_JOB_API_KEY (= the job API's ADAPTER_KEY), ROAAS_QUOTE_CREDENTIALS,
+# ROAAS_INBOX_APPROVERS. The owner key itself is the secret ROAAS_SELLER_OWNER_KEY, which this workflow never reads.
+name: Seller Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY SELLER WORKER"
+        required: true
+        type: string
+      make_key:
+        description: "First run only: make the selling key if the Worker has none"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seller-worker
+  cancel-in-progress: false
+
+env:
+  CROW_COMMIT: 17ab3bcfaf8402906392ce4e691022dbf1f4eb3e     # Crow main, 2026-12-03 (T-658: the inbox in the adapter core)
+  WORKER_SHA256: 29a850e676e977b7a6fc9c3edec3ffe4379cb5f29649a1b4bc4246fcc916d052
+  WRANGLER: wrangler@4.151.3                                # Crow's pinned version (examples/setup-cloudflare.ts)
+  CROW_OPERATORS: https://api.crow.direct,https://api2.crow.direct
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  deploy:
+    if: github.repository == 'matteopiccadaci/roaas' && inputs.confirm == 'DEPLOY SELLER WORKER'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+      - name: Crow at the pinned commit
+        uses: actions/checkout@v5
+        with:
+          repository: rafaeldavid/crow
+          ref: ${{ env.CROW_COMMIT }}
+          path: .crow-src
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.x"                               # Crow needs >= 22.18 (TypeScript run as is)
+      - name: Build Crow (its examples import the built packages)
+        run: |
+          corepack enable
+          cd .crow-src && corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - name: Deploy (and, the first time, make the selling key)
+        env:
+          CROW_SRC: ${{ github.workspace }}/.crow-src
+          SELLER_HOST: ${{ vars.SELLER_HOST }}
+          SELLER_OWNER: ${{ vars.SELLER_OWNER }}
+          SELLER_PAYOUT: ${{ vars.SELLER_PAYOUT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ROAAS_JOB_API_KEY: ${{ secrets.ROAAS_JOB_API_KEY }}
+          QUOTE_CREDENTIALS: ${{ secrets.ROAAS_QUOTE_CREDENTIALS }}
+          INBOX_APPROVERS: ${{ secrets.ROAAS_INBOX_APPROVERS }}
+        run: node scripts/seller-worker/deploy.mts "$RUNNER_TEMP/seller" ${{ inputs.make_key && '--make-key' || '' }}

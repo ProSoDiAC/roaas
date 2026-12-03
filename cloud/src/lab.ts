@@ -151,7 +151,7 @@ export class Lab extends DurableObject<Env> {
 
   /** Every operator must show the hold funded. From the first: the real delivery deadline, the buyer, and the terms,
    *  which must name the quoted order (its SHA-256 is in the deliverable's description). */
-  private async commitment(cid: string): Promise<{ ok: boolean; why?: string; deliverByMs?: number; buyer?: string; description?: string }> {
+  private async commitment(cid: string): Promise<{ ok: boolean; why?: string; deliverByMs?: number; buyer?: string; description?: string; price?: string }> {
     if (this.env.SKIP_HELD_CHECK === '1') return { ok: true };
     const ops = this.env.OPERATORS.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
     let deliverByMs: number | undefined;
@@ -172,7 +172,9 @@ export class Lab extends DurableObject<Env> {
       const buyer = typeof t.buyer === 'string' ? t.buyer : t.buyer?.address;
       const description = t.deliverable?.description;
       if (typeof description !== 'string') return { ok: false, why: 'terms without a deliverable description' };
-      return { ok: true, deliverByMs, buyer, description };
+      // The deal's own price: an offer approved on the seller Worker's /inbox page (D33) may be below our quote.
+      const price = typeof t.price?.amount === 'string' && /^[0-9]{1,40}$/.test(t.price.amount) ? t.price.amount : undefined;
+      return { ok: true, deliverByMs, buyer, description, price };
     } catch {
       return { ok: false, why: 'terms unreadable' };
     }
@@ -380,7 +382,9 @@ export class Lab extends DurableObject<Env> {
     if (q.proposal_id) this.sql.exec("UPDATE proposals SET state = 'used' WHERE id = ?", q.proposal_id);
     const j = this.job(id)!;
     if (this.releasing()) this.agent()?.send(JSON.stringify(this.jobMessage(j, origin)));
-    this.notify(`job ${id} funded`, `A Crow deal is funded and waits for the operator.\nJob ${id}\nCommitment ${cid}\nPrice ${P.tokens(String(q.price))}${q.proposal_id ? ` (proposal ${q.proposal_id})` : ''}\nDeliver before ${new Date(Number(j.deliver_by_ms)).toISOString()}`);
+    const dealPrice = c.price ?? String(q.price);           // the deal's terms; our quote only when they are not read
+    const quoted = dealPrice !== String(q.price) ? ` (our quote was ${P.tokens(String(q.price))})` : '';
+    this.notify(`job ${id} funded`, `A Crow deal is funded and waits for the operator.\nJob ${id}\nCommitment ${cid}\nBuyer ${buyer || 'unknown'}\nPrice ${P.tokens(dealPrice)}${quoted}${q.proposal_id ? ` (proposal ${q.proposal_id})` : ''}\nDeliver before ${new Date(Number(j.deliver_by_ms)).toISOString()}`);
     return json({ jobId: id });
   }
 

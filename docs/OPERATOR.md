@@ -163,6 +163,23 @@ decided by a rule: **you decide**, and nothing is paid or run until you accept.
 A higher price than the list is never charged: the buyer pays the list price. A longer window than ours is
 granted at once. At most 5 proposals wait at the same time; the next ones are refused until you decide.
 
+## Proposals through Crow's request inbox (D33)
+
+A buyer who found us by our card (`https://roaas-seller.roaas-cloud.workers.dev/agent.json`) sends a sealed proposal
+to Crow's request inbox instead of asking for a quote. Crow's seller Worker opens it, checks the order with our job
+API (a line appears in the agent's window), and keeps it waiting for you:
+
+1. Open `https://roaas-seller.roaas-cloud.workers.dev/inbox` and type the approval credential (`INBOX_APPROVERS`;
+   the browser tab keeps it until you close it).
+2. Each row shows the asking address, the order, the proposed price and ours. **Approve** offers at the proposed
+   price, or at the price you type; **Decline** sends nothing, and the buyer is never told.
+3. Once the buyer funds the offer, the job is approved at the arm as usual. The `funded` email shows the deal's own
+   price and the buyer's address; in automatic mode the buyer must also be in the signed policy.
+
+No email announces a waiting proposal yet: look at the page when a buyer has said one is coming. A proposal that
+puts its price in `options.offerPrice` (the D30 way) is dropped by Crow's Worker; ask the buyer to put it in
+`terms.price`.
+
 ### Changing the rules (administrator, D29)
 
 The rules are files in the private repository `roaas-ops` (`policies/<robot>.json`). Edit one on GitHub, in the

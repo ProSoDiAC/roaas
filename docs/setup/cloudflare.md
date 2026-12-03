@@ -3,7 +3,8 @@
 What runs where:
 
 - **Our job API:** a Worker and a SQLite Durable Object, on **your** Cloudflare account.
-- **The seller adapter:** on **Crow's** Cloudflare account, hosted by Rafa.
+- **The seller adapter:** Crow's own seller Worker, `roaas-seller`, on **your** Cloudflare account too (D33;
+  section 1b).
 - **The lab agent:** on the mini PC, connecting out.
 
 Nothing here costs money: Workers Free, no R2, test tokens only.
@@ -59,6 +60,41 @@ npx wrangler deploy                             # prints https://roaas.<your-sub
      address other than the Resend account's, shows there). Look in the junk folder the first time and mark it
      as not junk. If Resend accepted it (`email sent`) but nothing arrives, the receiving mail server held it:
      Resend's **Emails** page shows whether it was delivered or bounced.
+
+## 1b. Crow's seller Worker (D33)
+
+Crow's own seller (`site/seller-worker.mjs`, pinned by SHA-256) runs as the Worker `roaas-seller` at
+`https://roaas-seller.roaas-cloud.workers.dev/`. It holds the selling key, answers Crow's request inbox, and quotes,
+offers and delivers through our job API. It serves:
+
+| Path | What |
+| --- | --- |
+| `/agent.json` | The card: our selling address, the intake key, the offer. This is the address buyers are given |
+| `/inbox` | The operator's page: approve or decline each buyer's proposal (credential `INBOX_APPROVERS`) |
+| `/quote` | Direct quotes, for buyers holding a quote credential |
+| `/health` | Its state |
+
+**Deploy:** Actions → **Seller Worker** → Run workflow, type `DEPLOY SELLER WORKER`
+(`.github/workflows/seller-worker.yml`, `scripts/seller-worker/`). Run it again after a change to `crow/seller.json`,
+`crow/template.json` or the Crow pin. It needs, in this repository's Settings → Secrets and variables → Actions:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Variable | `SELLER_HOST` | `roaas-seller.roaas-cloud.workers.dev` |
+| Variable | `SELLER_OWNER` | The owner key's address (exports the Worker's journal) |
+| Variable | `SELLER_PAYOUT` | The selling address, printed by the first run (D33: payout = selling address) |
+| Secret | `ROAAS_JOB_API_KEY` | The job API's `ADAPTER_KEY` |
+| Secret | `ROAAS_QUOTE_CREDENTIALS` | The quote credentials, comma-separated |
+| Secret | `ROAAS_INBOX_APPROVERS` | The operator's credential for `/inbox` |
+| Secret | `ROAAS_SELLER_OWNER_KEY` | The owner key; the deploy never reads it |
+
+**The first run** has `make_key` ticked. The workflow makes the selling key in memory, only if the Worker has none,
+uses its address as the payout, deploys, and pipes the key to the Worker's secret store. It prints only the address.
+Then set `SELLER_PAYOUT` to that address. Every run uploads the three credentials again from the secrets above.
+
+**Check after a run:** the log ends with the Worker's `/health` and `/agent.json`. Things to watch on the free plan
+are a CPU-time error on quotes (10 ms per request), and error 1042 when the seller Worker calls the job API (the
+configuration sets `global_fetch_strictly_public` for it).
 
 ## 2. Prices and the Crow files
 

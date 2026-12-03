@@ -453,4 +453,43 @@ on leave it ready without retyping the environment and the token. `scripts/windo
   stays the first way to stop.
 - **The agent** started at logon (D31) must be closed first: the launcher refuses to start while it runs.
 
+**D33. Crow's own seller Worker on our Cloudflare account; buyers' proposals through Crow's request inbox.**
+Replaces D3's plan of a seller adapter hosted by Crow (Q1). On 2026-12-03 Rafa proposed it: Crow is a standard,
+so a seller runs Crow's seller itself, and any two parties with Crow can make a deal even without Crow's own
+services. The user decided on 2026-12-03:
+
+- **What runs.** Crow's pinned `site/seller-worker.mjs` (Crow T-478, `apps/own-seller`: the same adapter core Crow
+  hosts) as the Worker `roaas-seller` at `https://roaas-seller.roaas-cloud.workers.dev/`, beside our job API. Its
+  configuration is our `crow/seller.json` and `crow/template.json`, built into Crow's bundle by Crow's own functions
+  (`bundleFrom`, `wranglerConfigFor`) at a pinned Crow commit, with the file's SHA-256 checked against Crow's pin and
+  ours (`scripts/seller-worker/`). Our job API stays its `sellerApi`, so the robot's checks and limits decide every
+  order as before.
+- **Deployed from GitHub,** by `.github/workflows/seller-worker.yml`, run by hand (D29). Crow's own `setup.mjs`
+  needs a Cloudflare login on a personal computer and refuses an API token, so the workflow imports Crow's
+  functions instead.
+- **Keys.**
+  - **The selling key** (`HOLDBACK_KEY`, secp256k1) is made once by the workflow, in memory, and piped to the
+    Worker's secret store. It is never printed; only its address is, and that address goes on the card. The intake
+    key that opens sealed proposals is derived from it by Crow's code.
+  - **Payout = the selling address** (test tokens only; a separate payout address before any real value, D6).
+  - **A second key, the owner,** whose signature exports the Worker's journal. It exists only as the GitHub secret
+    `ROAAS_SELLER_OWNER_KEY`; its address is the repository variable `SELLER_OWNER`.
+- **Proposals: Crow's request inbox, approved by a person (approach A).** The Worker's `inbox` block is
+  `approve: "manual"`: each proposal waits on the Worker's `/inbox` page until the operator approves it (at the
+  proposed price, or another) or declines it, with the credential `INBOX_APPROVERS`. Measured on Crow's simulator
+  (2026-12-03): a proposal at list − 1 approved there ended Released at the proposed price, with the request ID as
+  the offer's nonce; a list-price proposal under `floor` ended Released with no person.
+  - D30's email does not work through the inbox: a proposal carrying `options.offerPrice` makes our quote answer
+    503 (waiting for the operator), and Crow's adapter then drops the request for good. Asked of Crow (Q13): retry on
+    503. Until then the inbox page is where prices are approved; a notice of waiting requests is still to design.
+  - Our job API's start accepts a deal priced below its quote (the operator approved it on `/inbox`); the "funded"
+    email now shows the deal's own price and the buyer.
+- **Quote credentials** stay (`QUOTE_CREDENTIALS`, Crow's name): direct quotes need one; the inbox needs none,
+  because a person approves each proposal.
+- **The bridge built on 2026-12-03** (our Worker reading the inbox and calling the adapter's `/quote`) is dropped:
+  Crow's adapter reads the inbox itself and binds each offer to its request.
+- **Risks to measure at the first deploy:** the Workers Free plan's 10 ms CPU per request (a signature may need
+  more), and Cloudflare error 1042 for a Worker calling another Worker on the same `workers.dev` subdomain (the
+  configuration adds `global_fetch_strictly_public`).
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

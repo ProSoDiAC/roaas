@@ -1,0 +1,73 @@
+// Prepares Crow's own seller Worker (T-478, apps/own-seller) for our Cloudflare account, with Crow's own functions
+// (examples/setup-cloudflare.ts: bundleFrom, addressOf, wranglerConfigFor) at a pinned Crow commit. Run by
+// .github/workflows/seller-worker.yml, never on a personal computer (D29). Writes no key and reads none.
+//
+//   CROW_SRC=<Crow checkout, built> node scripts/seller-worker/prepare.mts <out dir>
+// Environment (public values): SELLER_HOST, SELLER_OWNER, SELLER_PAYOUT, CROW_OPERATORS, CLOUDFLARE_ACCOUNT_ID,
+// QUOTES_PER_DAY (default 20), WORKER_SHA256 (the Worker file's SHA-256 we pin), STRICT_PUBLIC_FETCH (default 1).
+//
+// Our crow/seller.json is the input. Crow's bundleFrom refuses quoteAuth and quoteRateLimit (it writes them itself:
+// QUOTE_CREDENTIALS, and a daily offer limit), so the copy it reads leaves them out, and adds the inbox block:
+// manual approval, so a person approves every proposal on the Worker's GET /inbox page.
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const CROW = process.env.CROW_SRC ?? '';
+const out = resolve(process.argv[2] ?? '');
+const need = (k: string): string => {
+  const v = (process.env[k] ?? '').trim();
+  if (!v) throw new Error(`${k} is not set`);
+  return v;
+};
+if (!CROW || !process.argv[2]) throw new Error('usage: CROW_SRC=<crow> node prepare.mts <out dir>');
+const repo = resolve(new URL('../..', import.meta.url).pathname);
+const S = await import(pathToFileURL(join(CROW, 'examples/setup-cloudflare.ts')).href);
+const { SELLER_WORKER_SHA256 } = await import(pathToFileURL(join(CROW, 'examples/seller-worker-pin.ts')).href);
+
+// 1. The Worker file: the one Crow's commit pins, and the one we pin.
+const worker = readFileSync(join(CROW, 'site/seller-worker.mjs'));
+const sha = createHash('sha256').update(worker).digest('hex');
+if (sha !== SELLER_WORKER_SHA256 || sha !== need('WORKER_SHA256')) {
+  throw new Error(`site/seller-worker.mjs is ${sha}; Crow's pin is ${SELLER_WORKER_SHA256}, ours ${process.env.WORKER_SHA256}: nothing written`);
+}
+
+// 2. The adapter configuration Crow's bundleFrom reads: ours, without the two fields it writes, with the inbox.
+const src = join(out, 'config');
+mkdirSync(src, { recursive: true });
+const config = JSON.parse(readFileSync(join(repo, 'crow/seller.json'), 'utf8'));
+delete config.quoteAuth;
+delete config.quoteRateLimit;
+config.inbox = {
+  approve: 'manual',                                           // every proposal waits for the operator (D30's rule)
+  approveAuth: { kind: 'bearer', env: 'INBOX_APPROVERS' },
+  offers: [{ id: 'dobot_cr3a.joint_waypoints' }, { id: 'dobot_cr3a.repeatability' }],
+};
+writeFileSync(join(src, 'seller.json'), `${JSON.stringify(config, null, 2)}\n`);
+copyFileSync(join(repo, 'crow', String(config.template)), join(src, String(config.template)));
+
+// 3. Crow's own bundle, address rules and Wrangler configuration.
+const made = S.bundleFrom(join(src, 'seller.json'), {
+  name: 'roaas-cr3a', offerId: 'dobot_cr3a', owner: need('SELLER_OWNER').toLowerCase(), payout: need('SELLER_PAYOUT').toLowerCase(),
+  access: 'credential', quotesPerDay: Number(process.env.QUOTES_PER_DAY || 20),
+});
+const where = S.addressOf(need('SELLER_HOST'), false);
+if (!where.workersDev && !process.env.ALLOW_CUSTOM_HOST) throw new Error(`${where.host} is not a workers.dev address`);
+const operators = need('CROW_OPERATORS').split(',').map((s) => s.trim()).filter(Boolean);
+const wrangler = S.wranglerConfigFor({ ...where, account: need('CLOUDFLARE_ACCOUNT_ID'), operators });
+// Our job API is a Worker on the same workers.dev subdomain. Without this flag, a Worker's fetch to another Worker on
+// its own zone is refused (Cloudflare error 1042); Crow's configuration does not set it. Not Crow's default.
+if ((process.env.STRICT_PUBLIC_FETCH ?? '1') === '1') wrangler.compatibility_flags = [...wrangler.compatibility_flags, 'global_fetch_strictly_public'];
+
+const cf = join(out, 'cloudflare');
+mkdirSync(cf, { recursive: true });
+writeFileSync(join(cf, S.CF_FILES.worker), worker);
+writeFileSync(join(cf, S.CF_FILES.bundle), `${JSON.stringify(made.bundle, null, 2)}\n`);
+writeFileSync(join(cf, S.CF_FILES.config), `${JSON.stringify(wrangler, null, 2)}\n`);
+writeFileSync(join(out, 'prepared.json'), `${JSON.stringify({
+  worker: where.name, url: where.url, workerSha256: sha, configSha256: made.configSha256, dropped: made.dropped,
+  secrets: ['HOLDBACK_KEY', ...made.credentialVars], wranglerVersion: S.WRANGLER_VERSION,
+}, null, 2)}\n`);
+console.log(JSON.stringify({ prepared: cf, worker: where.name, url: where.url, workerSha256: sha, configSha256: made.configSha256,
+  secrets: ['HOLDBACK_KEY', ...made.credentialVars] }));

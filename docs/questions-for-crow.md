@@ -17,9 +17,12 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Why:** The whole deployment plan assumes this (decision D3). The fallback is our own Cloudflare Worker.
 - **Note (2026-12-01):** Crow's pilot ran its seller tool on the robot PC itself, not hosted (D26). Hosting is
   still the plan for ROaaS; the configuration files are ready with the real URL and prices (D23, D25).
-- **Status:** assumed yes (the lab is in contact with Rafael); details to agree
+- **Status:** answered: no hosting by Crow; we run Crow's own seller Worker on our account (D33)
 - **Answer:** What we will send once our Worker is deployed: `crow/seller.json` and `crow/template.json` (with the job API's URL filled in), and the value of `ROAAS_JOB_API_KEY` through a private channel. The payout address is left out, so payments go to the signing key, unless we give one. The configuration was tested with Crow's own `seller-adapter.ts --sim` against our Worker: deal Released (D20).
-- **Date:**
+  **Rafa (2026-12-03):** "install the Crow Seller on your Cloudflare": Crow's own seller Worker (T-478,
+  `site/seller-worker.mjs`), deployed by the seller, so a deal never depends on Crow's own services. Done as D33,
+  from GitHub Actions.
+- **Date:** 2026-12-03
 
 ## Q2. When will `signature_valid` be built?
 
@@ -157,3 +160,25 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   **Crow (2026-12-02):** a `recorder.simulator` flag in the signed manifest is fine. Like the address, it is the
   lab's own claim, and it is simpler to check.
 - **Date:** 2026-11-25; answered 2026-12-02
+
+## Q13. Retry when the seller API asks to wait
+
+- **Question:** When our `sellerApi` answers a quote with **503 and `Retry-After`** (a proposed price waiting for
+  our operator, D30), the adapter marks an inbox request ignored for good ("the seller could not price this scope",
+  502). Could it retry such a request on later polls until it expires?
+- **Why:** Our operator would then approve a proposal once, by email (D30), and `floor` mode would offer at the
+  accepted price. Today a proposal must be approved on the Worker's `/inbox` page (D33).
+- **Status:** asked
+- **Answer:**
+- **Date:**
+
+## Q14. Crow's seller Worker on the Workers Free plan
+
+- **Question:** Did T-478 measure the seller Worker's CPU time per request against the Free plan's 10 ms (an
+  ECDSA signature in JavaScript may need more)? Has error 1042 (a Worker calling another Worker on the same
+  `workers.dev` subdomain) come up? Our configuration adds `global_fetch_strictly_public`. Which Crow commit should
+  we pin (we pin `17ab3bcf`)?
+- **Why:** Our seller Worker calls our job API on the same subdomain, on the free plan (D33).
+- **Status:** asked
+- **Answer:**
+- **Date:**
