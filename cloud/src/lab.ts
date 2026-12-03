@@ -268,6 +268,8 @@ export class Lab extends DurableObject<Env> {
       if (p === '/lab/inbox' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM inbox ORDER BY received_ms DESC LIMIT 50').toArray().map((r) => this.inboxView(r)));
       pr = p.match(/^\/lab\/inbox\/(0x[0-9a-f]{64})\/(approve|decline)$/);
       if (pr && req.method === 'POST') { const d = await this.decideRequest(pr[1]!, pr[2] as 'approve' | 'decline', 'roaas ops'); return json(d.error ? { error: d.error } : this.inboxView(d.row!), d.status); }
+      pr = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})$/);
+      if (pr && req.method === 'GET') return this.jobDetail(pr[1]!);
       pr = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/approve$/);
       if (pr && req.method === 'POST') { const d = this.approveJob(pr[1]!, 'roaas ops'); return json(d.error ? { error: d.error } : { ok: true, pushed: d.pushed }, d.status); }
       if (p === '/lab/test-email' && req.method === 'POST') return this.testEmail();
@@ -456,6 +458,22 @@ export class Lab extends DurableObject<Env> {
     const d = await this.decideRequest(row.id, decision, 'by email');
     if (d.error) return P.page(d.status === 502 ? 'Not yet' : 'Not decided', `<p>${d.error.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`, d.status);
     return I.requestDecided(d.row!, mode);
+  }
+
+  /** `roaas ops job <id>`: one job, its timeline, and the inbox request it came from (no link tokens). The id may be
+   *  `last` (the newest job). */
+  private jobDetail(id: string): Response {
+    const j = (id === 'last' ? this.sql.exec('SELECT * FROM jobs ORDER BY created_ms DESC LIMIT 1').toArray()[0]
+      : this.job(id)) as Json | undefined;
+    if (!j) return json({ error: 'unknown job' }, 404);
+    const { approve_token_hash: _t, scope, ...job } = j;
+    const s = JSON.parse(String(scope));
+    const events = this.sql.exec('SELECT ts, state, detail FROM events WHERE job_id = ? ORDER BY ts', j.id).toArray();
+    const r = this.sql.exec('SELECT * FROM inbox WHERE commitment_id = ?', j.commitment_id).toArray()[0] as Json | undefined;
+    const q = this.sql.exec('SELECT price, proposal_id FROM quotes WHERE id = ?', j.quote_id).toArray()[0] as Json | undefined;
+    return json({ job: { ...job, task: s.task, orderSha256: s.orderSha256, order: P.orderSummary(s, undefined),
+                         quotedPrice: q?.price ?? null, proposal: q?.proposal_id ?? null },
+                  events, request: r ? this.inboxView(r) : null });
   }
 
   /** The operator approves a funded job: it is sent to the lab PC (now, or when the lab is open and not paused). */

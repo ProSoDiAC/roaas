@@ -205,7 +205,8 @@ The lab PC runs without ENABLE; you approve each job from an email.
 - **Every job's page has Pause the lab.** Pause before anyone enters the cell (no camera yet); resume with
   `roaas ops resume`. A job already moving: the emergency stop.
 - **From a terminal:** `roaas ops inbox`, `roaas ops approve 0x…` (a request) or `roaas ops approve job-…`,
-  `roaas ops decline 0x…`.
+  `roaas ops decline 0x…`. `roaas ops job` (the newest job) or `roaas ops job job-…`: the order, buyer, price, who
+  approved it, the inbox request it came from, and its timeline (funded, claimed, running, delivered).
 - **Limits in this mode:** speed_factor at most 75 (faster orders are refused at quote time), the lab's limits, on
   duty and not paused.
 

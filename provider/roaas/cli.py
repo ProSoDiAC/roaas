@@ -345,7 +345,8 @@ def cmd_ops(a):
             print("no jobs")
         for j in jobs:
             due = dt.datetime.fromtimestamp(j["deliver_by_ms"] / 1000).strftime("%Y-%m-%d %H:%M")
-            print(f"{j['id']}  {j['state']:<17} due {due}  {j['commitment_id'][:14]}…  {(j.get('detail') or '')[:60]}")
+            ok = "approved" if j.get("approved_by") else "        "
+            print(f"{j['id']}  {j['state']:<17} {ok}  due {due}  {j['commitment_id'][:14]}…  {(j.get('detail') or '')[:60]}")
     elif a.action in ("open", "close", "pause", "resume"):
         show_status(call("POST", f"/api/lab/ops/{a.action}"))
     elif a.action == "decline" and a.job and a.job.startswith("0x"):
@@ -375,13 +376,32 @@ def cmd_ops(a):
         if not a.job:
             sys.exit(f"[ops] {a.action} needs a proposal id (see `roaas ops proposals`)")
         print(call("POST", f"/api/lab/proposals/{a.job}/{a.action}"))
+    elif a.action == "job":
+        d = call("GET", f"/api/lab/jobs/{a.job or 'last'}")
+        j, r = d["job"], d.get("request")
+        when = lambda ms: dt.datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M:%S")   # noqa: E731
+        print(f"{j['id']}  {j['state']}" + (f"  ({j['detail']})" if j.get("detail") else ""))
+        print(f"  order       {j['order']}   sha {j['orderSha256'][:16]}…")
+        print(f"  commitment  {j['commitment_id']}")
+        print(f"  buyer       {j.get('buyer') or '?'}")
+        print(f"  price       {_tokens(j['quotedPrice']) if j.get('quotedPrice') else '?'} quoted"
+              + (f" (proposal {j['proposal']})" if j.get("proposal") else ""))
+        print(f"  deliver by  {when(j['deliver_by_ms'])}")
+        print(f"  approved    " + (f"{j['approved_by']}, {when(j['approved_ms'])}" if j.get("approved_by") else "no"))
+        if r:
+            print(f"  request     {r['id']}: {_tokens(r['proposed'])} proposed (ours {_tokens(r['catalogue'])}), "
+                  f"{r['state']} {r.get('via') or ''}, offered at {_tokens(r['price']) if r.get('price') else '?'}")
+        print("  timeline")
+        for e in d["events"]:
+            print(f"    {when(e['ts'])}  {e['state']:<17} {(e.get('detail') or '')[:90]}")
     elif a.action == "inbox":
         rows = call("GET", "/api/lab/inbox")
         if not rows:
             print("no requests from Crow's inbox")
         for r in rows:
             print(f"{r['id'][:18]}…  {r['state']:<9} {_tokens(r['proposed'])} (ours {_tokens(r['catalogue'])})  "
-                  f"buyer {r['buyer'][:10]}…  until {r['expiresAt'][:16]}Z  {(r.get('detail') or '')[:50]}")
+                  f"buyer {r['buyer'][:10]}…  until {r['expiresAt'][:16]}Z  {r.get('via') or ''}  "
+                  f"{('job-' + r['commitmentId'][2:26]) if r.get('commitmentId') else ''}  {(r.get('detail') or '')[:50]}")
     elif a.action == "approve":
         if not a.job:
             sys.exit("[ops] approve needs a request id (0x…, see `roaas ops inbox`) or a job id (see `roaas ops queue`)")
@@ -494,8 +514,8 @@ def main(argv=None):
     p.set_defaults(func=cmd_policy)
     p = sub.add_parser("ops")
     p.add_argument("action", choices=["status", "queue", "open", "close", "pause", "resume", "retry", "decline",
-                                      "proposals", "accept", "refuse", "test-email", "inbox", "approve"])
-    p.add_argument("job", nargs="?", help="a job id (retry, decline, approve), a proposal id (accept, refuse) or a "
+                                      "proposals", "accept", "refuse", "test-email", "inbox", "approve", "job"])
+    p.add_argument("job", nargs="?", help="a job id (retry, decline, approve, job: default the newest), a proposal id (accept, refuse) or a "
                                           "request id from Crow's inbox, 0x… (approve, decline)")
     p.add_argument("--cloud", **_cloud_arg(), help="base URL of the job API (default: $ROAAS_CLOUD)")
     p.add_argument("--reason", help="for decline: why (sent to the operator's email log)")

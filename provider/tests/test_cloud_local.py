@@ -440,6 +440,11 @@ def test_a_request_from_crows_inbox_is_approved_from_the_email(cloud, agent, sel
         job_id = json.loads(body)["jobId"]
         jobs = {j["id"]: j for j in json.loads(lab_call(cloud, "GET", "/api/lab/jobs")[1])}
         assert jobs[job_id]["approved_by"] == "proposal approved by email"
+        d = json.loads(lab_call(cloud, "GET", f"/api/lab/jobs/{job_id}")[1])                  # roaas ops job
+        assert d["job"]["approved_by"] == "proposal approved by email" and d["job"]["quotedPrice"] == "22000000"
+        assert d["request"]["id"] == rid and d["request"]["via"] == "by email" and d["events"][0]["state"] == "started"
+        assert "approve_token_hash" not in d["job"] and "orderText" not in json.dumps(d)
+        assert json.loads(lab_call(cloud, "GET", "/api/lab/jobs/last")[1])["job"]["id"] == job_id
         log = WRANGLER_LOG["path"].read_text(errors="replace")
         assert "You approved its proposal (by email" in log
         assert lab_call(cloud, "POST", f"/api/lab/jobs/{job_id}/decline", {"reason": "test"})[0] == 200
