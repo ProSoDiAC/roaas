@@ -176,7 +176,9 @@ API (a line appears in the agent's window), and keeps it waiting for you:
 3. Once the buyer funds the offer, the job is approved at the arm as usual. The `funded` email shows the deal's own
    price and the buyer's address; in automatic mode the buyer must also be in the signed policy.
 
-No email announces a waiting proposal yet: look at the page when a buyer has said one is coming. A proposal that
+No email announces a waiting proposal yet: look at the page when a buyer has said one is coming. **Keep the agent
+running:** a proposal that arrives while the agent is off is dropped for good (Crow's Worker cannot price it), and
+the buyer must send it again. A proposal that
 puts its price in `options.offerPrice` (the D30 way) is dropped by Crow's Worker; ask the buyer to put it in
 `terms.price`.
 

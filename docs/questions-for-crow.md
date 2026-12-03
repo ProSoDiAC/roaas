@@ -72,27 +72,39 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   (or decimals) be supported? If not, which encoding do you recommend for a list of 6-joint waypoints in
   degrees: a canonical JSON string, or integers in millidegrees?
 - **Why:** It decides the buyer-facing task format and the pattern rules.
-- **Status:** open
-- **Answer:**
-- **Date:**
+- **Status:** answered
+- **Answer:** No lists of numbers or decimals are planned in scope rules: signed terms carry no decimal numbers so
+  that every party computes the same hash. Two encodings work:
+  - the whole order as one compact JSON string (`orderText`) with its SHA-256 (`orderSha256`), which we already use
+    and Crow's buyer sends us (decimals in degrees are fine inside the string, because it is hashed as text);
+  - integers in millidegrees for anything a check compares as numbers (`passes_through` takes integer waypoints and
+    an integer tolerance, so millidegrees is the encoding if we later check the buyer's exact path, Q11).
+- **Date:** 2026-12-03
 
 ## Q6. Allowed media types
 
 - **Question:** Which delivery media types are allowed? Is `application/json` the right choice for one
   episode document?
 - **Why:** Problem type `mime_not_allowed`; the allow-list is not documented.
-- **Status:** open
-- **Answer:**
-- **Date:**
+- **Status:** answered
+- **Answer:** `text/csv`, `application/json`, `text/plain` and `text/markdown`. Anything else is refused with
+  `mime_not_allowed`. `application/json` is the right choice for one episode document.
+- **Date:** 2026-12-03
 
 ## Q7. What the adjudicators keep
 
 - **Question:** How long do the adjudicators, and the operators' ciphertext store, keep a delivery? Who can
   read it later?
 - **Why:** It decides what we may put in a delivery (privacy, decision D7).
-- **Status:** open
-- **Answer:**
-- **Date:**
+- **Status:** answered
+- **Answer:** The ciphertext is stored by Crow's operators at a public address, but only holders of the sealed keys
+  can decrypt it: the buyer and the three adjudicators named in the deal. The adjudicators can read a delivery as
+  soon as it is delivered. Crow publishes no retention period for the ciphertext store or for what adjudicators
+  keep (and the test service may be reset), so assume the buyer and the three adjudicators can keep anything in a
+  delivery indefinitely. On testnet, the terms and the judgment record (pass/fail and a short detail per check) are
+  public. Keeping `raw.bin` in the lab and delivering a hash-bound preview fits well; note that the link and
+  decryption key to the full telemetry inside the delivery also give those same four parties access to it.
+- **Date:** 2026-12-03
 
 ## Q8. Seller-side cancellation after funding
 
@@ -100,9 +112,15 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   buyer, fee included, without the buyer's co-signature? Today we can only sign a refund and wait, or let
   `deliverBy` pass.
 - **Why:** It decides the operator's "reject" action and the deadlines we quote.
-- **Status:** open
-- **Answer:**
-- **Date:**
+- **Status:** answered
+- **Answer:** Not on our own today; the contract has no seller-only cancel. Two ways out:
+  - sign a full refund (mutual settlement) using Crow's seller tool and have the buyer co-sign; once both sign, the
+    buyer gets back both the price and the adjudication fee;
+  - do nothing until `deliverBy`: Crow's operators send the refund themselves a minute or two after the deadline,
+    returning both the price and the fee with no signature needed from either party.
+  Shorter delivery windows make the second path faster at the cost of less time to run. A seller-only cancel
+  requires a contract change; noted by Crow, not planned yet.
+- **Date:** 2026-12-03
 
 ## Q9. Discovery
 
@@ -125,9 +143,11 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Question:** What would a real-value setup require: club membership, mandates, adjudicators, contract
   audit status?
 - **Why:** For planning only. ROaaS stays on testnet until the lab decides otherwise (decision D2).
-- **Status:** open
-- **Answer:**
-- **Date:**
+- **Status:** answered
+- **Answer:** Not available yet, and nothing to do on our side now. Before real money, the contracts need an
+  independent audit (none done yet) and Crow has its own decision gate for a mainnet launch. Clubs, mandates and
+  adjudicators will work the same way as on testnet; Crow will notify well ahead of time.
+- **Date:** 2026-12-03
 
 ## Q11. Checks that depend on the deal
 
@@ -168,9 +188,12 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   502). Could it retry such a request on later polls until it expires?
 - **Why:** Our operator would then approve a proposal once, by email (D30), and `floor` mode would offer at the
   accepted price. Today a proposal must be approved on the Worker's `/inbox` page (D33).
-- **Status:** asked
-- **Answer:**
-- **Date:**
+- **Status:** answered
+- **Answer:** Not today: when our quote answers 503 with `Retry-After` for an inbox request, the seller tool marks
+  the request ignored for good and does not poll it again. Use manual approval on the Worker's `/inbox` page for
+  now, which is also what Crow's first test uses (Crow's buyer proposes 199 tUSDC and we approve it on `/inbox`).
+  Retrying until expiry has been noted as a feature request (would enable email approval).
+- **Date:** 2026-12-03
 
 ## Q14. Crow's seller Worker on the Workers Free plan
 
@@ -179,6 +202,10 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   `workers.dev` subdomain) come up? Our configuration adds `global_fetch_strictly_public`. Which Crow commit should
   we pin (we pin `17ab3bcf`)?
 - **Why:** Our seller Worker calls our job API on the same subdomain, on the free plan (D33).
-- **Status:** asked
-- **Answer:**
-- **Date:**
+- **Status:** asked (partial answer)
+- **Answer:** **CPU time:** not measured on Cloudflare when built (only size was measured). Cloudflare's Free plan
+  limit is 10 ms of CPU time per request (Durable Objects share the same per-request limit); waiting on the network
+  does not count, and an occasional overrun is tolerated. Measured on an Apple M1 Pro laptop: one signature takes
+  about 1 ms, and verifying a signature about 0.25 ms *(rest of answer truncated: remaining CPU note, error 1042,
+  and commit to pin still pending)*.
+- **Date:** 2026-12-03 (partial)

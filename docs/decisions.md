@@ -488,8 +488,15 @@ services. The user decided on 2026-12-03:
   because a person approves each proposal.
 - **The bridge built on 2026-12-03** (our Worker reading the inbox and calling the adapter's `/quote`) is dropped:
   Crow's adapter reads the inbox itself and binds each offer to its request.
-- **Risks to measure at the first deploy:** the Workers Free plan's 10 ms CPU per request (a signature may need
-  more), and Cloudflare error 1042 for a Worker calling another Worker on the same `workers.dev` subdomain (the
-  configuration adds `global_fetch_strictly_public`).
+- **Risks at the first deploy:**
+  - Error 1042 (a Worker calling another Worker on the same `workers.dev` subdomain) does **not** occur: on
+    2026-12-03 a test quote sent to the seller Worker's `/quote` reached our job API and the lab agent, which
+    refused J1 = 25° with its reason (the configuration adds `global_fetch_strictly_public`).
+  - The Workers Free plan's 10 ms CPU per request is still unmeasured on Cloudflare: the first signed offer will
+    tell. Crow measured about 1 ms per signature on a laptop (Q14).
+- **The lab agent must be online when a proposal arrives** (found on 2026-12-03 in Crow's adapter at `17ab3bcf`):
+  the adapter asks our job API for the catalogue price as soon as it opens a proposal, and any failure, including
+  "lab agent not connected", marks the request ignored for good, with no notice to anyone. Hence the D31 autostart
+  matters, and a waiting-proposal alert is still to build.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.

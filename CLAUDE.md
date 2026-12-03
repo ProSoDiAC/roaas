@@ -19,16 +19,16 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D30);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D33);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
-## Status (2026-12-02)
+## Status (2026-12-03)
 
 | Phase | State |
 | --- | --- |
 | 1 Crow report, 2 architecture | ✅ `docs/CROW_SELLER_REPORT.md`, `docs/ARCHITECTURE.md` |
 | 3 core + CR3A adapter, 4 offers and checks, 6 operator CLI | ✅ |
-| 5 Crow testnet integration | 🟡 Full deal Released on Crow's **local simulator**; Worker **deployed** (D23) with prices (D25); Crow's own pilot Released on Sepolia with the real arm (D26). Seller Worker (Crow's code) on our Cloudflare, D33: first deploy pending. Missing: a ROaaS deal on testnet |
+| 5 Crow testnet integration | 🟡 Full deal Released on Crow's **local simulator**; Worker **deployed** (D23) with prices (D25); Crow's own pilot Released on Sepolia with the real arm (D26). Seller Worker (Crow's code) on our Cloudflare, D33: deployed 2026-12-03, its call to the job API proven. Missing: a ROaaS deal on testnet |
 | 7 docs | ⏳ provider setup, adding a robot, offer authoring, buyer guide |
 | 8 one real testnet job on the CR3A, operator present | ⏳ |
 

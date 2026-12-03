@@ -92,9 +92,9 @@ offers and delivers through our job API. It serves:
 uses its address as the payout, deploys, and pipes the key to the Worker's secret store. It prints only the address.
 Then set `SELLER_PAYOUT` to that address. Every run uploads the three credentials again from the secrets above.
 
-**Check after a run:** the log ends with the Worker's `/health` and `/agent.json`. Things to watch on the free plan
-are a CPU-time error on quotes (10 ms per request), and error 1042 when the seller Worker calls the job API (the
-configuration sets `global_fetch_strictly_public` for it).
+**Check after a run:** the log ends with the Worker's `/health` and `/agent.json`. On the free plan, watch for a
+CPU-time error on signed offers (10 ms per request; not yet measured). Error 1042 when the seller Worker calls the
+job API does not occur (checked on 2026-12-03; the configuration sets `global_fetch_strictly_public`).
 
 ## 2. Prices and the Crow files
 
