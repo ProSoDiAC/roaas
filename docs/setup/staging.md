@@ -62,5 +62,21 @@ day.
   inbox on Cloudflare (`PATCH_INBOX_FETCH`). Crow's Worker forgets its inbox entries whenever its Durable Object
   restarts (about every 50 s when idle), so an answered request can show up again on `/inbox` while it has not
   expired: answer each request once.
+- **Watching everything** (four terminals, from the repository; the tokens are read from the backup file, never
+  printed):
+  ```bash
+  # in each terminal
+  export ROAAS_CLOUD=https://roaas-staging.roaas-cloud.workers.dev
+  export ROAAS_LAB_TOKEN=$(python3 -c "import json;print(json.load(open('secrets/staging.json'))['STAGING_LAB_TOKEN'])")
+  # 1. the deal: stages, the agent's window (what the lab PC shows) and the buyer's side
+  provider/.venv/bin/python scripts/staging_e2e.py --by-email
+  # 2. the job API, every 3 s
+  while true; do clear; date; for c in status inbox queue job; do provider/.venv/bin/roaas ops $c | head -14; echo; done; sleep 3; done
+  # 3. the deal on Crow (CID: the commitment printed at "offer found")
+  while true; do curl -s https://api.crow.direct/v1/commitments/$CID | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['updatedAt'],d['escrowState'])"; sleep 5; done
+  # 4. the seller Worker's requests
+  APPROVER=$(python3 -c "import json;print(json.load(open('secrets/staging.json'))['STAGING_INBOX_APPROVERS'].split(',')[0])")
+  curl -s -H "Authorization: Bearer $APPROVER" https://roaas-seller-staging.roaas-cloud.workers.dev/requests | python3 -m json.tool
+  ```
 - **The live log:** Actions → **Staging log** → Run workflow (Worker, minutes); start it, wait a minute, then run a
   test. It prints each request's outcome and the Worker's own log lines (public: staging only).
