@@ -384,8 +384,9 @@ def cmd_ops(a):
         print(f"  order       {j['order']}   sha {j['orderSha256'][:16]}…")
         print(f"  commitment  {j['commitment_id']}")
         print(f"  buyer       {j.get('buyer') or '?'}")
-        print(f"  price       {_tokens(j['quotedPrice']) if j.get('quotedPrice') else '?'} quoted"
-              + (f" (proposal {j['proposal']})" if j.get("proposal") else ""))
+        ours = f"our quote {_tokens(j['quotedPrice'])}" if j.get("quotedPrice") else "our quote ?"
+        deal = f"{_tokens(r['price'])} the deal (offered on approval), " if r and r.get("price") else ""
+        print(f"  price       {deal}{ours}" + (f" (proposal {j['proposal']})" if j.get("proposal") else ""))
         print(f"  deliver by  {when(j['deliver_by_ms'])}")
         print(f"  approved    " + (f"{j['approved_by']}, {when(j['approved_ms'])}" if j.get("approved_by") else "no"))
         if r:
