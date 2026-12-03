@@ -208,4 +208,29 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   does not count, and an occasional overrun is tolerated. Measured on an Apple M1 Pro laptop: one signature takes
   about 1 ms, and verifying a signature about 0.25 ms *(rest of answer truncated: remaining CPU note, error 1042,
   and commit to pin still pending)*.
+- **Measured (2026-12-03, D34):** our staging seller Worker on the Free plan signed an offer and saw a deal to
+  Released with no CPU-limit error (approval to signed offer 2.8 s, mostly network), and called our job API on the
+  same `workers.dev` subdomain with no error 1042.
 - **Date:** 2026-12-03 (partial)
+
+## Q15. Crow's seller Worker cannot use the request inbox on Cloudflare
+
+- **Report:** two problems in `site/seller-worker.mjs` (Crow `17ab3bcf`, unchanged on main at `c99152a6`) when it
+  runs on Cloudflare, found with our staging Worker on Sepolia (D34) and its live log:
+  1. **The inbox is never read.** `InboxReader` (`examples/seller-inbox.ts`) returns the global `fetch` from the
+     getter `get get()` and calls it as `this.get(url)`. Cloudflare refuses a `fetch` called on another object, so
+     every poll logs "The inbox at api.crow.direct: Illegal invocation: function called with incorrect `this`
+     reference" (and the same for api2). Node accepts it, so Crow's simulator does not show it. One-line fix:
+     `return this.o.fetch ?? ((...a) => fetch(...a));` (or `fetch.bind(globalThis)`). With that line patched, our
+     staging deal went Released through the inbox on 2026-12-03: request held 8 s after posting, approval to offer
+     2.8 s, nonce = request ID, Released 90 s after the proposal.
+  2. **The inbox journal is not stored.** `journalStore` (`apps/hosted-sellers/src/worker.ts`, used by
+     `apps/own-seller`) stores `deals`, `quotes` and `mandatesSeen` in the Durable Object, but not `journal.inbox`.
+     The Durable Object restarts about every 50 s when idle, so after each restart the Worker reads every unexpired
+     request again and prices it again: an approved or declined request comes back (pending again while the lab is
+     online, otherwise ignored), `/requests` loses its history, and an approved request could be approved twice.
+- **Ask:** a fix for both, and the commit to pin. Until then our staging Worker carries the one-line fix of (1)
+  (`PATCH_INBOX_FETCH`); production waits for Crow's fix, or the same patch by the user's decision.
+- **Status:** to send
+- **Answer:**
+- **Date:**

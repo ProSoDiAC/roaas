@@ -525,5 +525,13 @@ services. The user decided on 2026-12-03:
   and follows the deal to Released. Cases `out-of-limits`, `decline` and `agent-off` must end with no offer.
 - **Cost.** The free plan: the staging seller Worker reads the inbox every 15 s when idle. Each `ok` run takes one
   faucet grant (test tokens).
+- **First runs (2026-12-03).** The staging log showed that Crow's seller Worker never reads the inbox on Cloudflare
+  (Q15, problem 1). With a one-line patch, applied in staging only (`PATCH_INBOX_FETCH=1` in `staging.yml`, after the
+  pin is checked on Crow's file), the first ROaaS deal through the request inbox went **Released** on Sepolia:
+  proposal 199 tUSDC, held for approval in 8 s, approved through the API, offer signed in 2.8 s with no CPU-limit
+  error on the Free plan, nonce = request ID, funded, the fake robot's run delivered (328,702 bytes, all 13 lab-side
+  checks), Released 90 s after the proposal. The same log showed Q15's problem 2: the inbox journal is lost at each
+  Durable Object restart. **Production's seller Worker has the same two problems:** a buyer's proposal to
+  `roaas-seller` is not seen until Crow's fix is pinned, or the same patch is applied there.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.
