@@ -69,6 +69,7 @@ jobs:
           SELLER_HOST: ${{ vars.SELLER_HOST }}
           SELLER_OWNER: ${{ vars.SELLER_OWNER }}
           SELLER_PAYOUT: ${{ vars.SELLER_PAYOUT }}
+          PATCH_INBOX_FETCH: "1"                             # Crow's inbox fetch on Cloudflare, until Crow's fix (Q15)
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ROAAS_JOB_API_KEY: ${{ secrets.ROAAS_JOB_API_KEY }}

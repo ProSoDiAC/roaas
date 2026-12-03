@@ -6,7 +6,7 @@
 // Environment (public values): SELLER_HOST, SELLER_OWNER, SELLER_PAYOUT, CROW_OPERATORS, CLOUDFLARE_ACCOUNT_ID,
 // QUOTES_PER_DAY (default 20), WORKER_SHA256 (the Worker file's SHA-256 we pin), STRICT_PUBLIC_FETCH (default 1),
 // SELLER_CONFIG (default crow/seller.json; staging/crow/seller.json for staging, D34), SELLER_NAME (the card's name,
-// default roaas-cr3a), PATCH_INBOX_FETCH (staging only, see 1b).
+// default roaas-cr3a), PATCH_INBOX_FETCH (see 1b).
 //
 // Our crow/seller.json (or SELLER_CONFIG) is the input; its template is the file it names, beside it. Crow's bundleFrom refuses quoteAuth and quoteRateLimit (it writes them itself:
 // QUOTE_CREDENTIALS, and a daily offer limit), so the copy it reads leaves them out, and adds the inbox block:
@@ -35,7 +35,7 @@ if (sha !== SELLER_WORKER_SHA256 || sha !== need('WORKER_SHA256')) {
   throw new Error(`site/seller-worker.mjs is ${sha}; Crow's pin is ${SELLER_WORKER_SHA256}, ours ${process.env.WORKER_SHA256}: nothing written`);
 }
 
-// 1b. Staging only (D34), until Crow pins a fix (Q15). Crow's InboxReader returns the global fetch from a getter and
+// 1b. Until Crow pins a fix (Q15): staging since 2026-12-03 (D34), production too by the user's decision (D33). Crow's InboxReader returns the global fetch from a getter and
 // calls it as a method (`this.get(url)`); Cloudflare refuses a fetch called on another object ("Illegal invocation"),
 // so the Worker never reads the inbox (found on 2026-12-03 with the staging log). PATCH_INBOX_FETCH=1 replaces that one
 // line with a plain call. The pin above is checked on Crow's file first; the patched file's hash is reported.

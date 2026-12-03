@@ -533,5 +533,7 @@ services. The user decided on 2026-12-03:
   checks), Released 90 s after the proposal. The same log showed Q15's problem 2: the inbox journal is lost at each
   Durable Object restart. **Production's seller Worker has the same two problems:** a buyer's proposal to
   `roaas-seller` is not seen until Crow's fix is pinned, or the same patch is applied there.
+- **Production patched (2026-12-03, the user's decision):** `seller-worker.yml` sets `PATCH_INBOX_FETCH=1` too, so
+  `roaas-seller` reads the inbox; the patch goes when Crow pins its fix. Problem 2 remains: answer each request once.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.

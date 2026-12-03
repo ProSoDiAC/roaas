@@ -229,8 +229,8 @@ Status values: `open`, `asked`, `answered`, `dropped`.
      The Durable Object restarts about every 50 s when idle, so after each restart the Worker reads every unexpired
      request again and prices it again: an approved or declined request comes back (pending again while the lab is
      online, otherwise ignored), `/requests` loses its history, and an approved request could be approved twice.
-- **Ask:** a fix for both, and the commit to pin. Until then our staging Worker carries the one-line fix of (1)
-  (`PATCH_INBOX_FETCH`); production waits for Crow's fix, or the same patch by the user's decision.
+- **Ask:** a fix for both, and the commit to pin. Until then both our Workers (staging and, since 2026-12-03,
+  production) carry the one-line fix of (1) (`PATCH_INBOX_FETCH`).
 - **Status:** to send
 - **Answer:**
 - **Date:**
