@@ -53,7 +53,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
   `roaas ops accept|refuse`), and the buyer asks again. State: `GET /api/proposals/<orderSha256>`. Rehearsal:
   `scripts/crow_sim_rehearsal.py … --proposal`. Emails go out once the user has set the Worker secrets
   `RESEND_API_KEY` and `NOTIFY_TO` in the Cloudflare dashboard (`docs/setup/cloudflare.md`).
-  - Still missing: the camera, and the university safety office's approval.
+  - Safety office: approval reported by the user (2026-12-03); the camera comes later. What is still missing before
+    a run with nobody at the arm: D27, "Before the first run with nobody at the arm".
 
 ## Next steps and who does them
 

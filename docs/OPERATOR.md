@@ -139,8 +139,8 @@ The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1
 - **No policy, or none signed by the administrator:** nothing runs automatically; funded jobs wait.
 - **Ctrl+C in the agent window stops the agent, not the switches.** When it starts again, jobs that never reached
   the robot are sent again and may start. Pause first if you do not want that.
-- **Still missing (D27):** the camera and the university safety office's approval. Until then the pause switch is
-  the only protection while someone is in the cell.
+- **No camera yet (D27):** the safety office's approval is reported by the user (2026-12-03); the camera comes
+  later. Until then the pause switch is the only protection while someone is in the cell.
 
 ## Price proposals (D30)
 

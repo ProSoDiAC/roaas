@@ -12,7 +12,8 @@ field, so the clash is acceptable. No trademark search was done.
 demo. Before any real-value use, the following must be cleared:
 
 - use of the lab's robot by the lab head or supervisor;
-- running jobs for outside parties, and unattended mode, with the university's safety office;
+- running jobs for outside parties, and unattended mode, with the university's safety office (the user reports its
+  approval on 2026-12-03, see D27);
 - network use of the lab PC with IT;
 - commercial activity "conto terzi" (invoicing, VAT, receiving crypto as a public body);
 - compatibility with the PhD scholarship.
@@ -328,14 +329,31 @@ before upload, one run at a time.
 disconnects. It needs a Resend key, `RESEND_API_KEY`, and the address, `NOTIFY_TO`, both set as Worker
 secrets (the repository is public). They are not set yet.
 
-**Still missing, and the user's responsibility:**
+**Safety office and camera (updated 2026-12-03).** The user reports that the university safety office has given
+its approval for runs without the operator present (D2). The camera will come later, by the user's decision. Until
+it does, nothing detects a person in the cell: the pause switch is the only protection while someone is in it
+("pause before entering"), and the CR3A's collision detection is a last resort, not a safeguard. The first real ROaaS
+job (phase 8) runs in automatic mode with the user watching at the arm.
 
-- the camera, so nothing yet detects a person in the cell;
-- the university safety office's approval for unattended operation and outside buyers (D2).
+**Before the first run with nobody at the arm** (checked 2026-12-03):
 
-Until both are in place, the pause switch is the only protection while someone is in the cell. The CR3A's
-collision detection is a last resort, not a safeguard. The first real ROaaS job (phase 8) runs in automatic mode
-with the user watching at the arm.
+1. **Crow's seller Worker must keep its inbox entries across restarts** (Q15, second bug). Until then an automatic
+   approval would offer the same request again after every restart of its Durable Object.
+2. **Proposals approved by a rule, not by a person:** Crow's `floor` approval in `crow/seller.json`, at a price the
+   user picks (today every proposal waits on `/inbox`, D33).
+3. **The buyer checked before the offer, not after the payment.** The job API's quote does not see the buyer: Crow's
+   default quote call sends only the scope and options. An address missing from the signed policy would get an offer,
+   pay, and be declined by the lab PC; its money comes back only after the deadline. Crow's quote call can carry
+   `{{buyer}}` in a custom body; the job API would then refuse, in automatic mode, a buyer the policy does not list.
+   To build and prove on staging.
+4. **The buyer in the policy and the lab PC in automatic mode:** the buyer's address in `roaas-ops`
+   (`policies/dobot_cr3a.json`), `C:\roaas\admin-policy.pub` on the lab PC, and the D31 autostart switched to
+   `--approval auto`.
+5. **The agent online all the time:** a proposal priced while the agent is offline is dropped for good (Q13). The
+   disconnect email warns; the autostart (D31) brings it back after a restart.
+6. **After a protective stop or a failure** a person must come to the arm; the job is declined and the buyer's payment
+   returns after the deadline. A short written procedure is still missing.
+7. **The project brief** still calls operator approval non-negotiable (D5): the user revises it.
 
 **D28. Each robot's rules are a signed policy in the cloud; the lab PC keeps only the administrator's public
 key.** With more robots, each with its own task types and limits, a file on every lab PC does not scale. Keeping

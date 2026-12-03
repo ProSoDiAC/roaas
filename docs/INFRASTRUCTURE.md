@@ -161,8 +161,8 @@ policy key's public line is in `roaas-ops/admin-policy.pub`.
 | 10 s warning, pause checked again | A pause typed at the last moment |
 | Emergency stop | Everything else |
 
-Still missing (D27): a camera that sees the cell, and the university safety office's approval for unattended
-use.
+The university safety office's approval for unattended use is reported by the user (2026-12-03); a camera that sees
+the cell will come later. What is still missing before a run with nobody at the arm: D27.
 
 ## 6. Adding a robot
 
