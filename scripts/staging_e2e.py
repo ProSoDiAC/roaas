@@ -274,6 +274,9 @@ def main():
         last = {}
         while buyer.poll() is None:
             tail(agent_log, seen, "agent |")
+            if "run approved" not in seen and "RUN APPROVED BY EMAIL" in agent_log.read_text(errors="replace"):
+                seen["run approved"] = True
+                mark("run started without ENABLE", "approved job, after the agent's warning")
             for line in buyer_log.read_text(errors="replace").splitlines()[last.get("n", 0):]:
                 last["n"] = last.get("n", 0) + 1
                 try:
@@ -281,9 +284,6 @@ def main():
                 except ValueError:
                     print(f"  buyer | {line[:220]}")
                     continue
-                if "RUN APPROVED BY EMAIL" in agent_log.read_text(errors="replace") and "run approved" not in seen:
-                    seen["run approved"] = True
-                    mark("run approved by email", "the agent ran it without ENABLE after its warning")
                 for key in ("offerFound", "funded", "error"):
                     if key in ev:
                         mark({"offerFound": "offer found", "funded": "funded", "error": "buyer error"}[key],
