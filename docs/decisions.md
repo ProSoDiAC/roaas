@@ -508,7 +508,7 @@ services. The user decided on 2026-12-03:
 - **What runs.** Two more Workers on our Cloudflare account, deployed by hand from `.github/workflows/staging.yml`
   (D29):
   - `roaas-staging`: the job API's own code (`cloud/`), with `staging/wrangler.jsonc`: its own Durable Object, no
-    signed policy, no email;
+    signed policy; emails from "ROaaS staging" once the user sets `RESEND_API_KEY` and `NOTIFY_TO` on it;
   - `roaas-seller-staging`: Crow's pinned seller Worker, as in D33, configured with `staging/crow/` (rehearsal terms:
     `recorder.simulator` must be true, pinned to a test signing key, quotes and jobs at `roaas-staging`), with manual
     approval of inbox requests like production.

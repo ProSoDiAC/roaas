@@ -49,6 +49,9 @@ It prints each stage with its time and ends `PASSED` or `FAILED`; logs, the orde
 directory it names. A run of the `ok` case takes one grant from Crow's faucet (test tokens), so keep to a few runs a
 day.
 
+- **Emails, as on a real job** ("funded", "delivered"), come from "ROaaS staging" once `RESEND_API_KEY` and
+  `NOTIFY_TO` are set as secrets of the Worker `roaas-staging` in the Cloudflare dashboard (Workers & Pages →
+  roaas-staging → Settings → Variables and Secrets, type Secret). A separate Resend API key for staging is best.
 - **One agent at a time.** The test refuses to start if an agent already holds the staging connection.
 - **The approval answer** comes back with the time the seller Worker took to sign the offer. A CPU-limit error
   (Workers Free plan, 10 ms) shows there as HTTP 503.

@@ -4,7 +4,9 @@
 // reads it. Deployed by .github/workflows/staging.yml, from GitHub (D29):
 //   cd cloud && npx wrangler deploy --config ../staging/wrangler.jsonc
 // Secrets (set by that workflow from the repository secrets STAGING_*): ADAPTER_KEY, LAB_TOKEN. No ADMIN_TOKEN (no
-// signed policy: the fake robot needs no automatic mode) and no email secrets (staging sends no email).
+// signed policy: the fake robot needs no automatic mode). Emails, as in production, only if the user sets the secrets
+// RESEND_API_KEY and NOTIFY_TO in the Cloudflare dashboard (Workers & Pages > roaas-staging > Settings); a deploy keeps
+// them. They come from "ROaaS staging", so they are never mistaken for a real job.
 {
   "name": "roaas-staging",
   "main": "../cloud/src/index.ts",
@@ -18,7 +20,8 @@
     "MAX_QUEUE": "3",
     "QUOTES_PER_HOUR": "60",
     "QUOTE_VALID_SEC": "900",
-    "RETENTION_DAYS": "7"
+    "RETENTION_DAYS": "7",
+    "NOTIFY_FROM": "ROaaS staging <onboarding@resend.dev>"
   },
   "observability": { "enabled": true }
 }
