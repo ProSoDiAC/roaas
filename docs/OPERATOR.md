@@ -202,6 +202,9 @@ The lab PC runs without ENABLE; you approve each job from an email.
   by itself after a 10 s warning on the lab PC. The "funded … (approved)" email confirms it.
 - **A funded job that waits for you** ("[ROaaS] job … funded: approve it"): its link offers **Approve the run** and
   **Decline**.
+- **The emails of a job, in order:** proposal (approve it) → funded (approved) → running → delivered → **COMPLETED
+  AND PAID: 199 tUSDC** when Crow's adjudicators release the payment (or **NOT paid: refunded** if they refuse the
+  delivery), with the job's whole timeline. Clicking a link again after deciding shows the decision.
 - **Every job's page has Pause the lab.** Pause before anyone enters the cell (no camera yet); resume with
   `roaas ops resume`. A job already moving: the emergency stop.
 - **From a terminal:** `roaas ops inbox`, `roaas ops approve 0x…` (a request) or `roaas ops approve job-…`,

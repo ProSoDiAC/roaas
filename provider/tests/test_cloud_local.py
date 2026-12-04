@@ -48,7 +48,7 @@ class FakeSeller:
 
     def __init__(self):
         import http.server
-        self.items, self.calls = [], []
+        self.items, self.calls, self.deals = [], [], []
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -67,6 +67,12 @@ class FakeSeller:
                 return self.headers.get("authorization") == f"Bearer {FakeSeller.APPROVER}"
 
             def do_GET(self):
+                m = re.match(r"^/v1/commitments/(0x[0-9a-f]{64})$", self.path)
+                if m:                                       # Crow's operator, for the deal's close: always Released
+                    outer.deals.append(m.group(1))
+                    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    return self.answer(200, {"commitmentId": m.group(1), "escrowState": "Released", "finalAt": now,
+                                             "settledAt": now, "deadlines": {}})
                 if self.path != "/requests" or not self.authorized():
                     return self.answer(401, {"type": "unauthorized"})
                 self.answer(200, {"items": outer.items})
@@ -113,7 +119,8 @@ def cloud(tmp_path_factory, seller):
          # the public https address the deployed Worker would have (links in deliveries must be https)
          "--var", "PUBLIC_BASE:https://roaas-dev.example.workers.dev",
          "--var", f"PRICING_JSON:{json.dumps(PRICING)}",
-         "--var", f"SELLER_URL:{seller.url}", "--var", f"INBOX_APPROVER:{FakeSeller.APPROVER}"],
+         "--var", f"SELLER_URL:{seller.url}", "--var", f"INBOX_APPROVER:{FakeSeller.APPROVER}",
+         "--var", f"OPERATORS:{seller.url}"],                # the deal's close is read there (the held check is skipped)
         cwd=REPO / "cloud", stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
     base = f"http://127.0.0.1:{port}"
     t0 = time.time()
@@ -222,6 +229,17 @@ def test_full_job_through_the_cloud(cloud, agent, tmp_path):
                               telemetry_ciphertext=ciphertext)
     assert all(r.ok for r in results), [r.line() for r in results if not r.ok]
     assert json.loads(call(cloud, "GET", "/api/status", key=None)[1])["queue"] == 0
+    # Crow closes the deal: one last, clear email; the job's timeline ends with it
+    for _ in range(80):
+        if f"job {job_id} COMPLETED AND PAID: 22 tUSDC" in WRANGLER_LOG["path"].read_text(errors="replace"):
+            break
+        time.sleep(0.5)
+    else:
+        pytest.fail("no final email in the Worker's log")
+    log = WRANGLER_LOG["path"].read_text(errors="replace")
+    assert "Everything went well" in log and "Crow released the payment to the lab" in log
+    d = json.loads(lab_call(cloud, "GET", f"/api/lab/jobs/{job_id}")[1])
+    assert d["job"]["escrow_state"] == "Released" and d["events"][-1]["state"] == "released"
 
     if os.environ.get("CROW_REPO"):
         from roaas.robots import get_adapter
@@ -321,8 +339,9 @@ def test_a_lower_price_waits_for_the_operator_then_prices_the_quote(cloud, agent
     assert json.loads(call(cloud, "GET", f"/api/proposals/{scope['orderSha256']}", key=None)[1])["proposals"][0]["state"] == "pending"
     code, page = form(cloud, f"/p/{token}", {"decision": "accept"})
     assert code == 200 and b"Accepted" in page
-    assert form(cloud, f"/p/{token}", {"decision": "refuse"})[0] == 410     # one use
-    assert call(cloud, "GET", f"/p/{token}", key=None)[0] == 410
+    code, page = form(cloud, f"/p/{token}", {"decision": "refuse"})       # a second click shows the decision
+    assert code == 200 and b"Already accepted" in page
+    assert call(cloud, "GET", f"/p/{token}", key=None)[0] == 200
 
     code, body = call(cloud, "POST", "/api/crow/quote", ask)
     assert code == 200, body
@@ -356,7 +375,8 @@ def test_the_operator_can_refuse_from_the_lab_pc(cloud, agent):
     assert r.returncode == 0 and "refused" in r.stdout, r.stdout + r.stderr
     code, body = call(cloud, "POST", "/api/crow/quote", ask)
     assert code == 409 and b"refused" in body
-    assert call(cloud, "GET", f"/p/{token}", key=None)[0] == 410            # the link died with the decision
+    code, page = call(cloud, "GET", f"/p/{token}", key=None)               # the link shows the decision
+    assert code == 200 and b"Already refused" in page
     r = subprocess.run([sys.executable, "-m", "roaas.cli", "ops", "proposals", "--cloud", cloud], capture_output=True,
                        text=True, timeout=60, env=dict(os.environ, ROAAS_LAB_TOKEN=LAB_TOKEN, PYTHONPATH=str(REPO / "provider")))
     assert r.returncode == 0 and f"{pid}  refused   1 tUSDC for 22 tUSDC" in r.stdout, r.stdout
@@ -426,7 +446,10 @@ def test_a_request_from_crows_inbox_is_approved_from_the_email(cloud, agent, sel
     code, page = form(cloud, f"/r/{token}", {"decision": "approve"})
     assert code == 200 and b"Approved" in page and b"0x" + b"c5" * 32 in page, page
     assert [(c[0], c[1]) for c in seller.calls] == [(rid, "approve")] and "by email" in seller.calls[0][2]["by"]
-    assert form(cloud, f"/r/{token}", {"decision": "decline"})[0] == 410    # one use
+    code, page = form(cloud, f"/r/{token}", {"decision": "decline"})      # a second click: the outcome, nothing sent
+    assert code == 200 and b"Approved by email" in page and len(seller.calls) == 1
+    code, page = call(cloud, "GET", f"/r/{token}", key=None)
+    assert code == 200 and b"Approved by email" in page
     row = json.loads(lab_call(cloud, "GET", "/api/lab/inbox")[1])[0]
     assert (row["state"], row["via"], row["commitmentId"]) == ("approved", "by email", "0x" + "c5" * 32)
 

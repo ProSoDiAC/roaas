@@ -72,8 +72,8 @@ day.
   provider/.venv/bin/python scripts/staging_e2e.py --by-email
   # 2. the job API, every 3 s
   while true; do clear; date; for c in status inbox queue job; do provider/.venv/bin/roaas ops $c | head -14; echo; done; sleep 3; done
-  # 3. the deal on Crow (CID: the commitment printed at "offer found")
-  while true; do curl -s https://api.crow.direct/v1/commitments/$CID | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['updatedAt'],d['escrowState'])"; sleep 5; done
+  # 3. the newest job's deal on Crow (Held, Delivered, Released), every 5 s
+  while true; do CID=$(provider/.venv/bin/roaas ops job | sed -n 's/^  commitment  //p'); curl -s https://api.crow.direct/v1/commitments/$CID | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('commitmentId','?')[:14],d.get('updatedAt','-'),d.get('escrowState','not on Crow yet'))"; sleep 5; done
   # 4. the seller Worker's requests
   APPROVER=$(python3 -c "import json;print(json.load(open('secrets/staging.json'))['STAGING_INBOX_APPROVERS'].split(',')[0])")
   curl -s -H "Authorization: Bearer $APPROVER" https://roaas-seller-staging.roaas-cloud.workers.dev/requests | python3 -m json.tool

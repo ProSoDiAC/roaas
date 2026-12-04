@@ -98,9 +98,9 @@ export function emailText(p: Json, ourDeliverSec: number, link: string, statusUr
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** The page behind the email's link. GET only shows it: mail scanners open links, so deciding takes a POST. */
-export function page(title: string, body: string, status = 200): Response {
+export function page(title: string, body: string, status = 200, refreshSec?: number): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>${esc(title)}</title><style>
+<meta name="robots" content="noindex">${refreshSec ? `<meta http-equiv="refresh" content="${Number(refreshSec)}">` : ''}<title>${esc(title)}</title><style>
 :root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1c;--muted:#666;--line:#ddd;--ok:#1d6b3a;--no:#9b2c2c}
 @media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--muted:#aaa;--line:#333;--ok:#3fa565;--no:#d06060}}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}

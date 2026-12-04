@@ -58,12 +58,16 @@ export function requestPage(r: Json, mode: string | null): Response {
 <p class="note">Approve sends the buyer an offer at the proposed price. ${esc(afterApproval(mode))}</p>`);
 }
 
+/** The outcome of a request, for its link after the decision (a second click, a reload, another device). */
 export function requestDecided(r: Json, mode: string | null): Response {
+  const how = `${r.via ? ` ${esc(r.via)}` : ''}${r.decided_ms ? `, ${esc(iso(r.decided_ms))}` : ''}`;
   if (r.state === 'approved') {
-    return P.page('Approved', `<p>The offer went to the buyer at ${esc(P.tokens(r.price ?? r.proposed))}
+    return P.page('Approved', `<p>Approved${how}. The offer went to the buyer at ${esc(P.tokens(r.price ?? r.proposed))}
 (commitment <code>${esc(r.commitment_id)}</code>).</p><p>${esc(afterApproval(mode))}</p>`);
   }
-  return P.page('Declined', '<p>No offer is sent. Nothing was paid.</p>');
+  if (r.state === 'declined') return P.page('Declined', `<p>Declined${how}. No offer is sent. Nothing was paid.</p>`);
+  if (r.state === 'failed') return P.page('Not offered', `<p>Crow's seller Worker refused the answer: ${esc(r.detail)}</p>`, 409);
+  return P.page('Expired', '<p>The request expired before an answer. Nothing was offered or paid.</p>', 410);
 }
 
 /** The "funded" email's text. `link`: the job's own approval link, when it waits for one. */
@@ -105,3 +109,77 @@ ${buttons.length ? `<form method="post">${buttons.join('\n')}</form>` : ''}
 <p class="note">Approve: the lab PC runs it after a 10 s warning, unless the lab is paused or off duty. Pause stops any
 job from starting (one already moving: the emergency stop); resume with <code>roaas ops resume</code>.</p>`);
 }
+
+/** The "delivered" email: the recording is with the buyer; one more email comes when Crow closes the deal. */
+export function deliveredEmail(j: Json, bytes: number): string {
+  return [
+    `The robot's run is recorded, signed and delivered (${Math.round(bytes / 1024)} KB): Crow's seller Worker hands it`,
+    'to the buyer, and Crow\'s adjudicators check it against the deal\'s rules.',
+    '',
+    `Job ${j.id}`, `Commitment ${j.commitment_id}`, '',
+    'You get one more email when Crow closes the deal: the payment released to the lab, or refunded to the buyer.',
+  ].join('\n');
+}
+
+const STEP: Record<string, string> = {
+  started: 'paid by the buyer: Crow holds the money',
+  claimed: 'taken by the lab PC',
+  awaiting_approval: 'checked by the lab PC',
+  running: 'the robot moved',
+  packaged: 'recording signed and packaged',
+  delivered: 'delivered to the buyer through Crow',
+  released: 'Crow released the payment to the lab',
+  refunded: 'Crow refunded the buyer',
+};
+
+/** The last email of a job: Crow has closed its deal. */
+export function settledEmail(j: Json, events: Json[], req: Json | null, final: string, dealUrl: string, tz: string): { subject: string; text: string } {
+  let fmt: (ms: unknown) => string;
+  try {
+    const f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+                                                 hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    fmt = (ms) => f.format(new Date(Number(ms)));
+  } catch {
+    tz = 'UTC';
+    fmt = (ms) => new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 19);
+  }
+  const price = j.deal_price ? P.tokens(String(j.deal_price)) : (req?.price ? P.tokens(String(req.price)) : '?');
+  const scope = JSON.parse(j.scope);
+  const lines: string[] = [];
+  if (req) {
+    lines.push(`  ${fmt(req.received_ms)}  proposal received through Crow's inbox (${P.tokens(String(req.proposed))})`);
+    if (req.decided_ms) lines.push(`  ${fmt(req.decided_ms)}  approved ${req.via ?? ''}; offer sent at ${P.tokens(String(req.price ?? req.proposed))}`);
+  }
+  const seen = new Set<string>();
+  for (const e of events) {
+    if (seen.has(e.state) && e.state !== 'failed') continue;
+    seen.add(e.state);
+    const label = STEP[e.state] ?? e.state;
+    const extra = e.state === 'packaged' && e.detail ? ` (${Math.round(Number(String(e.detail).split(' ')[0]) / 1024)} KB)` : '';
+    lines.push(`  ${fmt(e.ts)}  ${label}${extra}`);
+  }
+  const ok = final === 'Released';
+  const subject = ok ? `job ${j.id} COMPLETED AND PAID: ${price}`
+    : final === 'Refunded' ? `job ${j.id} NOT paid: refunded to the buyer` : `job ${j.id} closed on Crow: ${final}`;
+  const head = ok
+    ? ['Everything went well: the robot ran the job, the buyer received the recording, Crow\'s adjudicators accepted it',
+       `and released the payment (${price}) to the lab. Nothing else to do.`]
+    : final === 'Refunded'
+      ? ['Crow refunded the buyer: the lab is not paid for this job. `roaas ops job ' + j.id + '` shows what happened.']
+      : [`Crow's deal ended as "${final}". \`roaas ops job ${j.id}\` shows what happened.`];
+  return { subject, text: [
+    ...head, '',
+    `Result:      ${ok ? `PAID, ${price}` : final}`,
+    `Order:       ${P.orderSummary(scope, undefined)}`,
+    `Buyer:       ${j.buyer || 'unknown'}`,
+    `Approved:    ${j.approved_by ? `${j.approved_by}` : 'at the arm (ENABLE) or by the policy'}`,
+    `Job:         ${j.id}`,
+    `Commitment:  ${j.commitment_id}`,
+    '',
+    `What happened (${tz}):`,
+    ...lines,
+    '',
+    `The deal on Crow: ${dealUrl}`,
+  ].join('\n') };
+}
+

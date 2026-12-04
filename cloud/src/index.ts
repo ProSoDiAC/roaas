@@ -34,6 +34,7 @@ export interface Env {
   LOG_NOTIFY_BODY?: string;  // local tests only: log each notification's text, links included
   SELLER_URL?: string;       // D35: the Crow seller Worker whose /requests the operator approves by email
   INBOX_APPROVER?: string;   // D35: a credential of that Worker's INBOX_APPROVERS (a secret)
+  TIMEZONE?: string;         // the times in the operator's emails (default Europe/Rome)
 }
 
 const deny = (status: number, error: string) =>
