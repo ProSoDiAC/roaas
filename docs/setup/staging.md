@@ -51,7 +51,11 @@ job as before). It prints each stage with its time and ends `PASSED` or `FAILED`
 directory it names. A run of the `ok` case takes one grant from Crow's faucet (test tokens), so keep to a few runs a
 day.
 
-- **Emails, as on a real job** ("funded", "delivered"), come from "ROaaS staging" once `RESEND_API_KEY` and
+- **After a deploy, wait two minutes before a test.** The job API's Durable Object can keep the old code for a
+  minute or more after the workflow ends (on 2026-12-04 a job started 72 s after a deploy ran on the old code, so it
+  got no settlement watch). The same holds for production: deploy when no job is in progress.
+- **Emails, as on a real job** ("funded", "delivered", and the last one, "COMPLETED AND PAID" when Crow releases the
+  payment, or "NOT paid" when it refunds the buyer), come from "ROaaS staging" once `RESEND_API_KEY` and
   `NOTIFY_TO` are set as secrets of the Worker `roaas-staging` in the Cloudflare dashboard (Workers & Pages →
   roaas-staging → Settings → Variables and Secrets, type Secret). A separate Resend API key for staging is best.
 - **One agent at a time.** The test refuses to start if an agent already holds the staging connection.
