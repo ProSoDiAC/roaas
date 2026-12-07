@@ -6,7 +6,7 @@
 // Environment (public values): SELLER_HOST, SELLER_OWNER, SELLER_PAYOUT, CROW_OPERATORS, CLOUDFLARE_ACCOUNT_ID,
 // QUOTES_PER_DAY (default 20), WORKER_SHA256 (the Worker file's SHA-256 we pin), STRICT_PUBLIC_FETCH (default 1),
 // SELLER_CONFIG (default crow/seller.json; staging/crow/seller.json for staging, D34), SELLER_NAME (the card's name,
-// default roaas-cr3a), PATCH_INBOX_FETCH (see 1b).
+// default roaas-cr3a), PATCH_INBOX_FETCH (see 1b), PATCH_INBOX_JOURNAL (see 1c).
 //
 // Our crow/seller.json (or SELLER_CONFIG) is the input; its template is the file it names, beside it. Crow's bundleFrom refuses quoteAuth and quoteRateLimit (it writes them itself:
 // QUOTE_CREDENTIALS, and a daily offer limit), so the copy it reads leaves them out, and adds the inbox block:
@@ -52,6 +52,34 @@ if (patched) {
   if (text.split(from).length !== 2) throw new Error('PATCH_INBOX_FETCH: the line to patch is not (once) in this Worker file: nothing written');
   body = Buffer.from(text.replace(from, to), 'utf8');
 }
+// 1c. WORKAROUND for Q15 (2), until Crow stores the inbox journal itself (D37). Crow's journalStore
+// (apps/hosted-sellers/src/worker.ts, used by apps/own-seller) keeps deals, quotes and mandatesSeen in the Durable Object,
+// but not journal.inbox. The object restarts about every 50 s when idle, so every unexpired request is read and priced
+// again: an answered request comes back pending, a refused one is declined to the buyer again (T-666), and the quotes
+// pile up against the job API's hourly limit. PATCH_INBOX_JOURNAL=1 stores each inbox entry under "inbox:<request id>"
+// and loads them back, beside the deals. Three exact anchors, each found once, or nothing is written: when Crow changes
+// that code (or fixes it), the deploy stops here, and the patch goes (D37).
+const journalPatched = process.env.PATCH_INBOX_JOURNAL === '1';
+if (journalPatched) {
+  let text = body.toString('utf8');
+  if (text.includes('prefix: "inbox:"')) throw new Error('PATCH_INBOX_JOURNAL: this Worker file already reads "inbox:" keys: Crow may store the inbox now; check and drop the patch (D37)');
+  const edits: Array<[string, string]> = [
+    ['if (deals.size === 0 && quotes.size === 0 && mandates === void 0) return void 0;',
+      'const inboxRows = await storage.list({ prefix: "inbox:" }); /* ROaaS D37 */\n' +
+      '\t\t\tif (deals.size === 0 && quotes.size === 0 && mandates === void 0 && inboxRows.size === 0) return void 0;'],
+    ['if (mandates !== void 0) written.set(MANDATES, JSON.stringify(mandates));',
+      'if (mandates !== void 0) written.set(MANDATES, JSON.stringify(mandates));\n' +
+      '\t\t\tif (inboxRows.size > 0) { journal.inbox = {}; for (const [k, e] of inboxRows) { journal.inbox[k.slice(6)] = e; written.set(k, JSON.stringify(e)); } } /* ROaaS D37 */'],
+    ['if (journal.mandatesSeen !== void 0) consider(MANDATES, journal.mandatesSeen);',
+      'if (journal.mandatesSeen !== void 0) consider(MANDATES, journal.mandatesSeen);\n' +
+      '\t\t\tfor (const [id, e] of Object.entries(journal.inbox ?? {})) consider(`inbox:${id}`, e); /* ROaaS D37 */'],
+  ];
+  for (const [from, to] of edits) {
+    if (text.split(from).length !== 2) throw new Error(`PATCH_INBOX_JOURNAL: "${from.slice(0, 60)}…" is not (once) in this Worker file: nothing written (D37)`);
+    text = text.replace(from, () => to);
+  }
+  body = Buffer.from(text, 'utf8');
+}
 const bodySha = createHash('sha256').update(body).digest('hex');
 
 // 2. The adapter configuration Crow's bundleFrom reads: ours, without the two fields it writes, with the inbox.
@@ -88,8 +116,8 @@ writeFileSync(join(cf, S.CF_FILES.worker), body);
 writeFileSync(join(cf, S.CF_FILES.bundle), `${JSON.stringify(made.bundle, null, 2)}\n`);
 writeFileSync(join(cf, S.CF_FILES.config), `${JSON.stringify(wrangler, null, 2)}\n`);
 writeFileSync(join(out, 'prepared.json'), `${JSON.stringify({
-  worker: where.name, url: where.url, workerSha256: sha, ...(patched ? { patchedSha256: bodySha } : {}), configSha256: made.configSha256, dropped: made.dropped,
+  worker: where.name, url: where.url, workerSha256: sha, ...(patched || journalPatched ? { patchedSha256: bodySha, patches: [...(patched ? ['PATCH_INBOX_FETCH'] : []), ...(journalPatched ? ['PATCH_INBOX_JOURNAL'] : [])] } : {}), configSha256: made.configSha256, dropped: made.dropped,
   secrets: ['HOLDBACK_KEY', ...made.credentialVars], wranglerVersion: S.WRANGLER_VERSION,
 }, null, 2)}\n`);
-console.log(JSON.stringify({ prepared: cf, worker: where.name, url: where.url, workerSha256: sha, ...(patched ? { patchedSha256: bodySha } : {}), configSha256: made.configSha256,
+console.log(JSON.stringify({ prepared: cf, worker: where.name, url: where.url, workerSha256: sha, ...(patched || journalPatched ? { patchedSha256: bodySha, patches: [...(patched ? ['PATCH_INBOX_FETCH'] : []), ...(journalPatched ? ['PATCH_INBOX_JOURNAL'] : [])] } : {}), configSha256: made.configSha256,
   secrets: ['HOLDBACK_KEY', ...made.credentialVars] }));

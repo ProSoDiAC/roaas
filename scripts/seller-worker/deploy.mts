@@ -83,7 +83,8 @@ if (dryRun) { say({ step: 'dry-run', ok: true, url: prepared.url, secrets: prepa
 const S = await import(pathToFileURL(join(CROW, 'examples/setup-cloudflare.ts')).href);
 const why = S.deployedAt(outFile, { name: prepared.worker, at: new URL(prepared.url).host });
 if (why) fail(`${why} (no key was stored)`);
-say({ step: 'deploy', ok: true, url: prepared.url, payout });
+say({ step: 'deploy', ok: true, url: prepared.url, payout, workerSha256: prepared.workerSha256,
+  ...(prepared.patches ? { patches: prepared.patches, patchedSha256: prepared.patchedSha256 } : {}) });
 
 // 5. Secrets, on standard input only: the new key, and the credentials from the workflow's secrets.
 const upload: Record<string, string> = {};
