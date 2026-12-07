@@ -244,5 +244,10 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   returns the global `fetch` from `get get()`, and `journalStore` (`apps/hosted-sellers/src/worker.ts`) still keeps no
   `journal.inbox`. Since T-672 the inbox journal also holds a request's retry state (`waiting`, `attempts`,
   `retryAt`), which a restart loses too. Our patch of (1) applies unchanged to the `b2186768` Worker.
+- **Worse with T-666 (staging log, 2026-12-07, D36):** a request our lab refuses (a 422 with a reason) is read again
+  after each restart (about every 50 s when idle), refused again, and the buyer is sent the sealed decline again,
+  until the request expires. The `DECLINES_PER_DAY` cap is counted in `journal.inbox`, which the restart loses. Each
+  restart also prices every answered request again, Released ones included: one request that stays in the inbox
+  makes about 72 quotes an hour.
 - **Answer:**
 - **Date:**

@@ -616,7 +616,30 @@ commits since the pinned `17ab3bcf`, read on 2026-12-07.
   - `prepare.mts` reads Crow's pin from `examples/seller-worker-pin.mjs` (or `.ts` up to `17ab3bcf`). Both workflows
     check Crow out from `crow-direct/crow`.
 - **Pins.** `staging.yml` pins `b2186768` (Worker `70021d52…`), with `PATCH_INBOX_FETCH` as before. `seller-worker.yml`
-  stays at `17ab3bcf` through the 2026-12-09 tests, then takes the same pin once staging has passed with it.
+  stays at `17ab3bcf` through the 2026-12-09 tests (the user's decision, 2026-12-07).
+- **Staging on `b2186768` (2026-12-07, run 47785050514; the job API's change in production since run 47784723752).**
+  - `ok`: Released (`0x52037bbc…a4da`, 199 tUSDC, 110 s).
+  - `agent-off`: the staging log shows "Request … waits: the seller API answered 503 to the quote, Retry-After 900 s.
+    The adapter asks again in 900 s (attempt 2 of at most 5…)".
+  - `out-of-limits`: "Quote refused by the seller API: "The lab's limits refuse this order: point 1, J1 = 25 outside
+    [-20, 20]"", then "the decline … with your reason went to <the buyer's from>: api.crow.direct 200,
+    api2.crow.direct 200".
+  - The card is unchanged (same fields, selling address and intake key).
+- **Seen in the staging log, and why production waits for Q15 (2).**
+  - The Durable Object restarts about every 50 s when idle and forgets the inbox journal, so every unexpired request is
+    read and priced again, deals already Released included.
+    - With the lab agent off, each such request gets a 503 every ~50 s until it expires, so the "5 tries" never count
+      up. This is harmless: a 503 stores no quote.
+    - With the agent on, a refused request is refused again at each restart, and the buyer gets the decline again,
+      every ~50 s until the request expires. The 20-a-day cap on declines is counted in the same lost journal.
+    - A request already answered is priced again too. The job API emails it only once and refuses a second approval
+      from its link, but each pricing stores a quote: one request that stays in the inbox makes about 72 an hour,
+      over `QUOTES_PER_HOUR` (60), and then every quote gets a 429 until the hour clears. `17ab3bcf` does the same,
+      so this holds in production now (Q15).
+  - Once, right after the deploy and a Released deal, the Worker read nothing for 4.5 minutes (09:01:28 to 09:06:14
+    UTC), then every 16 s again. The cause is unknown.
+  - So production moves only once Crow fixes Q15 (2), or once we patch `journalStore` to store `journal.inbox`, as
+    `PATCH_INBOX_FETCH` does for (1). That patch is the user's decision.
 - **What stays.** D31's agent always online: after the fifth try a request is still dropped. Q15's problem 2: a
   restart forgets the inbox journal, retries included; answer each request once.
 
