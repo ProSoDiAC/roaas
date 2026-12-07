@@ -249,5 +249,9 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   until the request expires. The `DECLINES_PER_DAY` cap is counted in `journal.inbox`, which the restart loses. Each
   restart also prices every answered request again, Released ones included: one request that stays in the inbox
   makes about 72 quotes an hour.
+- **Our workaround (D37, 2026-12-07):** both our Workers patch `journalStore` to store `journal.inbox` (keys
+  `inbox:<request id>`) and load it back (`PATCH_INBOX_JOURNAL`), until Crow's fix. Tested on staging at `b2186768`
+  and `17ab3bcf`; in production since 2026-12-07. Please tell us the key names your fix uses, so the switch keeps the
+  requests already answered.
 - **Answer:**
 - **Date:**

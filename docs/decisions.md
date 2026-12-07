@@ -636,11 +636,50 @@ commits since the pinned `17ab3bcf`, read on 2026-12-07.
       from its link, but each pricing stores a quote: one request that stays in the inbox makes about 72 an hour,
       over `QUOTES_PER_HOUR` (60), and then every quote gets a 429 until the hour clears. `17ab3bcf` does the same,
       so this holds in production now (Q15).
-  - Once, right after the deploy and a Released deal, the Worker read nothing for 4.5 minutes (09:01:28 to 09:06:14
-    UTC), then every 16 s again. The cause is unknown.
+  - Once, right after the deploy and a Released deal, the log showed nothing for 4.5 minutes (09:01:28 to 09:06:14
+    UTC), then every 16 s again. Later runs show why: `wrangler tail` shows a Durable Object's events only from its
+    first restart after the tail connects, so the Worker was working, unseen (D37).
   - So production moves only once Crow fixes Q15 (2), or once we patch `journalStore` to store `journal.inbox`, as
     `PATCH_INBOX_FETCH` does for (1). That patch is the user's decision.
 - **What stays.** D31's agent always online: after the fifth try a request is still dropped. Q15's problem 2: a
   restart forgets the inbox journal, retries included; answer each request once.
+
+**D37. A workaround for Q15 (2): our seller Workers keep Crow's inbox journal across restarts.** The user decided on
+2026-12-07: prepare our fix on staging and, if it works there, put it in production. It is a workaround: once Crow
+fixes the bug, we drop it and take Crow's fix.
+
+- **The problem (Q15 (2), D36).** Crow's `journalStore` keeps deals, quotes and mandates in the Durable Object, but not
+  `journal.inbox`. The object restarts about every 50 s when idle, and every unexpired request is then read and
+  priced again: an answered request comes back pending (it could be approved twice on `/inbox`), a refused one is
+  declined to the buyer again (with Crow `b2186768`), and the quotes pile up against `QUOTES_PER_HOUR`.
+- **The workaround.** `PATCH_INBOX_JOURNAL=1` in `scripts/seller-worker/prepare.mts` makes three exact edits in
+  Crow's `journalStore`: each inbox entry is stored under `inbox:<request id>` and loaded back with the deals. Each
+  edit is marked `/* ROaaS D37 */`.
+  - The deploy stops, and nothing is written, if an anchor is not in Crow's file exactly once, or if the file already
+    reads `inbox:` keys.
+  - Both Workers set the flag (`staging.yml`, `seller-worker.yml`), beside `PATCH_INBOX_FETCH`. `deploy.mts` reports
+    the patches and the patched file's SHA-256.
+- **Tested.**
+  - Unit test: a fake storage, on both Crow files. The code is the same in `17ab3bcf` and `b2186768`.
+  - Staging at `b2186768` (run 47791884932, patched `5c4e165a…`): `ok` Released (`0xa1425915…da2d`),
+    `out-of-limits` declined, then 36 restarts in 10 minutes with no request read again.
+  - Staging at production's `17ab3bcf` (run 47795042164 from a temporary branch, patched `da4458a5…`): `ok` Released
+    (`0xd5d0afc1…a12e`), `out-of-limits` refused, then 34 restarts in 13.5 minutes. Each request was handled once
+    (held, approved, refused), with no storage error.
+- **In production (`roaas-seller`, `17ab3bcf`).** A request that arrives while the lab agent is off is now ignored for
+  good, as Crow designed it. Before, the restarts read it again by accident. D31 (agent always online) holds. With
+  `b2186768` it is asked again after `Retry-After` (T-672), and the retry state now survives restarts.
+- **Storage.** One key per request addressed to us, never deleted (a few a week). Acceptable for a workaround.
+- **The job API's part (branch `quote-reuse`, staging only until the user says yes).** The same ask (buyer, scope,
+  options) gets the same quote while a minute of its validity (15 min) is left: no new row, no lab check, not counted
+  against `QUOTES_PER_HOUR`. Quotes priced from a D30 proposal are never reused. It also guards against any other
+  re-asking.
+- **When Crow fixes Q15 (2).**
+  1. The deploy stops at the anchor check (or the `inbox:` check).
+  2. Pin Crow's fixed commit and drop `PATCH_INBOX_JOURNAL` from both workflows and its code in `prepare.mts`.
+  3. Check that Crow's own storage keeps what our keys kept. If Crow uses other key names, our `inbox:` keys are
+     ignored, and requests already answered may be read once more.
+  4. Test on staging first, as here.
+  5. `PATCH_INBOX_FETCH` goes the same way once (1) is fixed.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.

@@ -19,7 +19,7 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D36);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D37);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-03)
@@ -43,6 +43,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 - **Crow at `b2186768`** (2026-12-05) checked on 2026-12-07 (D36): additive schema 0.19, nothing breaks; staging's
   seller Worker pins it, production stays at `17ab3bcf` until after the 2026-12-09 tests. Crow's repository is now
   `crow-direct/crow`; its Worker file is built by `pnpm build` (no longer in git).
+- **Workaround D37** (until Crow fixes Q15 (2)): both seller Workers keep Crow's inbox journal across restarts
+  (`PATCH_INBOX_JOURNAL`, beside `PATCH_INBOX_FETCH`). When Crow fixes it, the deploy stops: follow D37's steps.
 - **Approval (D27):**
   - `--approval on-site` (the default): `ENABLE <code>` at the arm for each job.
   - `--approval auto`: no ENABLE, for buyers holding a quote credential (Crow `quoteAuth`) **and** listed in the
