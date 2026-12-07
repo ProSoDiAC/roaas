@@ -42,6 +42,18 @@ def call(base, method, path, body=None, key=ADAPTER_KEY, headers=None):
         return e.code, e.read()
 
 
+def call_headers(base, method, path, body=None, key=ADAPTER_KEY):
+    """As call, with the answer's headers too."""
+    data = json.dumps(body).encode() if body is not None else None
+    h = {"Content-Type": "application/json", **({"X-ROaaS-Key": key} if key else {})}
+    req = urllib.request.Request(base + path, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.read(), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers
+
+
 class FakeSeller:
     """Crow's seller Worker as the job API sees it for approval by email (D35): GET /requests, POST approve|decline."""
     APPROVER = "test-approver"
@@ -187,10 +199,13 @@ def test_quote_guards(cloud, agent):
     bad = dict(scope, orderSha256="0" * 64)
     code, body = call(cloud, "POST", "/api/crow/quote", {"buyer": "0xb", "scope": bad})
     assert code == 400 and b"orderSha256" in body
+    assert "orderSha256" in json.loads(body)["reason"]              # Crow's Worker tells the buyer (T-666)
     far = encode_task("dobot_cr3a", "joint_waypoints", "far-001", "fedcba9876543210fedcba9876543210",
                       {"speed_factor": 30, "waypoints": [[25, 0, 0, 0, 0, 0]]})
     code, body = call(cloud, "POST", "/api/crow/quote", {"buyer": "0xb", "scope": scope_of(far)})
     assert code == 422 and b"J1 = 25" in body                       # refused by the LAB's own Python rules
+    reason = json.loads(body)["reason"]
+    assert reason.startswith("The lab's limits refuse this order: ") and "J1 = 25" in reason and len(reason) <= 200
 
 
 def test_validate_is_public_and_detailed(cloud, agent):
@@ -260,8 +275,9 @@ def lab_call(base, method, path, body=None):
 def test_operator_pause_and_off_duty(cloud, agent):
     scope = scope_of(ORDER)
     assert lab_call(cloud, "POST", "/api/lab/ops/pause", {})[0] == 200
-    code, body = call(cloud, "POST", "/api/crow/quote", {"scope": scope})
+    code, body, headers = call_headers(cloud, "POST", "/api/crow/quote", {"scope": scope})
     assert code == 503 and b"paused by the operator" in body
+    assert headers["Retry-After"] == "900"                          # Crow's Worker asks again later (T-672)
     st = json.loads(lab_call(cloud, "POST", "/api/lab/ops/resume", {})[1])
     assert st["accepting"] and not st["paused"]
     lab_call(cloud, "POST", "/api/lab/ops/close", {})
@@ -283,14 +299,19 @@ def proposal_scope(tag, nonce):
                                 issued_at_utc="2026-12-02T00:00:00Z"))
 
 
-def last_link_token():
-    """The one-time link of the latest proposal email (logged, not sent, in local tests)."""
-    for _ in range(20):
-        found = re.findall(r"/p/([A-Za-z0-9_-]{43})", WRANGLER_LOG["path"].read_text(errors="replace"))
+def link_tokens():
+    """The one-time links of the proposal emails so far (logged, not sent, in local tests)."""
+    return re.findall(r"/p/([A-Za-z0-9_-]{43})", WRANGLER_LOG["path"].read_text(errors="replace"))
+
+
+def new_link_token(before):
+    """The link of the first proposal email logged after `before` (the log can lag behind the answer)."""
+    for _ in range(40):
+        found = [t for t in dict.fromkeys(link_tokens()) if t not in before]
         if found:
-            return found[-1]
+            return found[0]
         time.sleep(0.25)
-    pytest.fail("no proposal link in the Worker's log")
+    pytest.fail("no new proposal link in the Worker's log")
 
 
 def form(base, path, fields):
@@ -322,14 +343,16 @@ def test_quote_options_at_or_above_our_terms_need_no_operator(cloud, agent):
 def test_a_lower_price_waits_for_the_operator_then_prices_the_quote(cloud, agent):
     scope = proposal_scope("accept", "22" * 16)
     ask = {"scope": scope, "options": {"offerPrice": "21000000", "deliverWithinSec": 4 * 86400}}
+    before = set(link_tokens())
     code, body = call(cloud, "POST", "/api/crow/quote", ask)
     assert code == 503, body
     first = json.loads(body)
     assert first["proposal"]["state"] == "pending" and first["statusUrl"].endswith("/api/proposals/" + scope["orderSha256"])
-    token = last_link_token()
+    token = new_link_token(before)
     code, body = call(cloud, "POST", "/api/crow/quote", ask)                 # asked again: the same proposal, no new mail
     assert code == 503 and json.loads(body)["proposal"]["id"] == first["proposal"]["id"]
-    assert last_link_token() == token
+    time.sleep(2)
+    assert set(link_tokens()) == before | {token}
     public = json.loads(call(cloud, "GET", f"/api/proposals/{scope['orderSha256']}", key=None)[1])
     assert [(p["state"], p["offerPrice"]) for p in public["proposals"]] == [("pending", "21000000")]
     assert "token" not in json.dumps(public) and token not in json.dumps(public)
@@ -365,8 +388,9 @@ def test_a_lower_price_waits_for_the_operator_then_prices_the_quote(cloud, agent
 def test_the_operator_can_refuse_from_the_lab_pc(cloud, agent):
     scope = proposal_scope("refuse", "33" * 16)
     ask = {"scope": scope, "options": {"offerPrice": "1000000"}}
+    before = set(link_tokens())
     assert call(cloud, "POST", "/api/crow/quote", ask)[0] == 503
-    token = last_link_token()
+    token = new_link_token(before)
     pid = next(p["id"] for p in json.loads(lab_call(cloud, "GET", "/api/lab/proposals")[1])
                if p["orderSha256"] == scope["orderSha256"])
     assert call(cloud, "GET", "/api/lab/proposals", key=None)[0] == 401
@@ -468,8 +492,11 @@ def test_a_request_from_crows_inbox_is_approved_from_the_email(cloud, agent, sel
         assert d["request"]["id"] == rid and d["request"]["via"] == "by email" and d["events"][0]["state"] == "started"
         assert "approve_token_hash" not in d["job"] and "orderText" not in json.dumps(d)
         assert json.loads(lab_call(cloud, "GET", "/api/lab/jobs/last")[1])["job"]["id"] == job_id
-        log = WRANGLER_LOG["path"].read_text(errors="replace")
-        assert "You approved its proposal (by email" in log
+        t0 = time.time()                                                     # the email's log line can lag behind
+        while "You approved its proposal (by email" not in WRANGLER_LOG["path"].read_text(errors="replace") \
+                and time.time() - t0 < 15:
+            time.sleep(0.25)
+        assert "You approved its proposal (by email" in WRANGLER_LOG["path"].read_text(errors="replace")
         assert lab_call(cloud, "POST", f"/api/lab/jobs/{job_id}/decline", {"reason": "test"})[0] == 200
     finally:
         lab_call(cloud, "POST", "/api/lab/ops/resume", {})
@@ -523,8 +550,9 @@ def test_lab_offline_means_no_quotes_and_jobs_wait(cloud, agent):
     t0 = time.time()
     while time.time() - t0 < 15 and json.loads(call(cloud, "GET", "/api/status", key=None)[1])["online"]:
         time.sleep(0.5)
-    code, body = call(cloud, "POST", "/api/crow/quote", {"buyer": "0xb", "scope": scope_of(ORDER)})
+    code, body, headers = call_headers(cloud, "POST", "/api/crow/quote", {"buyer": "0xb", "scope": scope_of(ORDER)})
     assert code == 503 and b"not available" in body
+    assert headers["Retry-After"] == "900" and "reason" in json.loads(body)
     # a deal funded while the lab is away waits; the operator can decline it, or ask for it again
     cid = "0x" + "d2" * 32
     code, body = call(cloud, "POST", "/api/crow/jobs", {"commitmentId": cid, "quoteId": quote2, "scope": scope2})

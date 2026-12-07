@@ -581,4 +581,43 @@ safety office's approval of runs without the operator present is reported by the
   the operator's phone), as D28 does for the policy.
 - **Nobody watches the cell.** There is no camera yet (D27): pause before anyone enters it, and tell the lab.
 
+**D36. Crow at `b2186768` (2026-12-05): checked; staging moves first, production after the 2026-12-09 tests.** 472
+commits since the pinned `17ab3bcf`, read on 2026-12-07.
+
+- **What changed in Crow.**
+  - The repository is now `crow-direct/crow` (the old address redirects). The ADRs, the decision log and the protocol
+    prose moved to `crow-direct/crow-spec` (Crow pins spec `v0.20013`).
+  - Schema 0.16 → 0.19, additive. Judgment notes are sealed to the parties, and a final deal's terms may be pruned
+    to their two hashes (ADR-0058). Adjudicators may make a key for one deal (ADR-0059): a seller seals the delivery to
+    it when there is one, and an adjudicator still opens a delivery sealed to its registration key. The EIP-712
+    domain (0.8), the Sepolia contract (`0xaAF8…3d56`) and commitment IDs are unchanged; both live operators serve 0.19.
+  - The seller tool asks again after a 503 or 429 from our quote (T-672; Q13), and a 4xx with a short `reason` is
+    passed on to the buyer, for an inbox request as a sealed decline (T-666).
+  - `site/seller-worker.mjs` and its pin leave git and are built by `pnpm build` (T-680). Our build of `b2186768` is
+    byte-identical to the file crow.direct serves (SHA-256 `70021d52…e092`).
+  - Q15 is not fixed: both problems are still on main.
+  - Buyer side, unused here so far: passkey-owned vaults, Spend Controls, approve.crow.direct links, `vault-buy`
+    (for the site's purchase phases).
+- **Checked on 2026-12-07.**
+  - Our suite with `CROW_REPO` at `b2186768`: 115 passed, including the check-by-check comparison with Crow's
+    `examples/check-delivery.ts`. A full deal on Crow's simulator: Released.
+  - A staging deal on Sepolia through the inbox, with the Workers as deployed (seller `17ab3bcf` patched, buyer at
+    `b2186768`): Released (`0x938eced5…909a`, 199 tUSDC, 116 s).
+  - `prepare.mts` at `b2186768` gives the live Workers' configuration hashes (production `e66dc595…`, staging
+    `bedf9429…`): only the Worker's code changes. The patch of Q15 (1) applies once.
+  - `wrangler deploy --dry-run`: 554 KiB gzip.
+- **Our side.**
+  - The job API answers every 503 to a quote (lab agent not connected, paused, off duty, busy, queue full) with
+    `Retry-After: 900`: a proposal that arrives while the lab PC restarts is asked again for about an hour (5 tries),
+    instead of being dropped. A validation that fails because the lab cannot be reached is now a 503, not a 422
+    "order refused".
+  - A 400 or 422 carries a `reason` that names the order's problem, never the lab's state.
+  - With the `17ab3bcf` Worker nothing changes: it drops a request on any error.
+  - `prepare.mts` reads Crow's pin from `examples/seller-worker-pin.mjs` (or `.ts` up to `17ab3bcf`). Both workflows
+    check Crow out from `crow-direct/crow`.
+- **Pins.** `staging.yml` pins `b2186768` (Worker `70021d52…`), with `PATCH_INBOX_FETCH` as before. `seller-worker.yml`
+  stays at `17ab3bcf` through the 2026-12-09 tests, then takes the same pin once staging has passed with it.
+- **What stays.** D31's agent always online: after the fifth try a request is still dropped. Q15's problem 2: a
+  restart forgets the inbox journal, retries included; answer each request once.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

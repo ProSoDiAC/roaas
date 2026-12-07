@@ -193,7 +193,11 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   the request ignored for good and does not poll it again. Use manual approval on the Worker's `/inbox` page for
   now, which is also what Crow's first test uses (Crow's buyer proposes 199 tUSDC and we approve it on `/inbox`).
   Retrying until expiry has been noted as a feature request (would enable email approval).
-- **Date:** 2026-12-03
+- **Done in Crow (T-672, `382e49dd`, 2026-12-03; checked at `b2186768`, D36):** when our quote answers **503 or 429**
+  to an inbox request, the seller tool now asks again after `Retry-After` (10 to 900 s, 30 s without the header), at
+  most 5 times while the request lasts, then ignores it. Our job API sends `Retry-After: 900` on every 503 (D36). Not
+  in `17ab3bcf`: it applies once the pin moves.
+- **Date:** 2026-12-03 (Crow's change seen 2026-12-07)
 
 ## Q14. Crow's seller Worker on the Workers Free plan
 
@@ -208,6 +212,10 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   does not count, and an occasional overrun is tolerated. Measured on an Apple M1 Pro laptop: one signature takes
   about 1 ms, and verifying a signature about 0.25 ms *(rest of answer truncated: remaining CPU note, error 1042,
   and commit to pin still pending)*.
+- **Pin (2026-12-07, D36):** still asked. Since T-680 (`b3c601ed`, 2026-12-04) the Worker file and its pin are no
+  longer in git: Crow's `pnpm build` writes them. Our build of `b2186768` is byte-identical to the file crow.direct
+  serves (SHA-256 `70021d52…e092`), so a commit is still a reproducible pin. Staging moves to `b2186768`; production
+  stays at `17ab3bcf` until after the 2026-12-09 tests.
 - **Measured (2026-12-03, D34):** our staging seller Worker on the Free plan signed an offer and saw a deal to
   Released with no CPU-limit error (approval to signed offer 2.8 s, mostly network), and called our job API on the
   same `workers.dev` subdomain with no error 1042.
@@ -232,5 +240,9 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Ask:** a fix for both, and the commit to pin. Until then both our Workers (staging and, since 2026-12-03,
   production) carry the one-line fix of (1) (`PATCH_INBOX_FETCH`).
 - **Status:** to send
+- **Still open on Crow's main at `b2186768` (2026-12-05, checked 2026-12-07):** both problems. `InboxReader` still
+  returns the global `fetch` from `get get()`, and `journalStore` (`apps/hosted-sellers/src/worker.ts`) still keeps no
+  `journal.inbox`. Since T-672 the inbox journal also holds a request's retry state (`waiting`, `attempts`,
+  `retryAt`), which a restart loses too. Our patch of (1) applies unchanged to the `b2186768` Worker.
 - **Answer:**
 - **Date:**

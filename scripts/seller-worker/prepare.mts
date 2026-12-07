@@ -12,7 +12,7 @@
 // QUOTE_CREDENTIALS, and a daily offer limit), so the copy it reads leaves them out, and adds the inbox block:
 // manual approval, so a person approves every proposal on the Worker's GET /inbox page.
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -26,7 +26,11 @@ const need = (k: string): string => {
 if (!CROW || !process.argv[2]) throw new Error('usage: CROW_SRC=<crow> node prepare.mts <out dir>');
 const repo = resolve(new URL('../..', import.meta.url).pathname);
 const S = await import(pathToFileURL(join(CROW, 'examples/setup-cloudflare.ts')).href);
-const { SELLER_WORKER_SHA256 } = await import(pathToFileURL(join(CROW, 'examples/seller-worker-pin.ts')).href);
+// Crow's pin of its Worker file: examples/seller-worker-pin.ts up to 17ab3bcf; since T-680 (b3c601ed, 2026-12-04) the
+// Worker file and its pin leave git, and Crow's `pnpm build` writes both (examples/seller-worker-pin.mjs).
+const pinFile = ['examples/seller-worker-pin.mjs', 'examples/seller-worker-pin.ts'].map((f) => join(CROW, f)).find((f) => existsSync(f));
+if (!pinFile) throw new Error(`${CROW} has no examples/seller-worker-pin.mjs or .ts: is Crow built?`);
+const { SELLER_WORKER_SHA256 } = await import(pathToFileURL(pinFile).href);
 
 // 1. The Worker file: the one Crow's commit pins, and the one we pin.
 const worker = readFileSync(join(CROW, 'site/seller-worker.mjs'));

@@ -52,7 +52,7 @@ jobs:
       - name: Crow at the pinned commit
         uses: actions/checkout@v5
         with:
-          repository: rafaeldavid/crow
+          repository: crow-direct/crow
           ref: ${{ env.CROW_COMMIT }}
           path: .crow-src
           persist-credentials: false

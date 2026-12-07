@@ -21,7 +21,9 @@ decision D35, `--approval email`: a job runs only once the operator has approved
   6. Follows the deal to its end and prints the time of each stage.
 
 Expected endings: `ok` is Released at the proposed price; `out-of-limits` (J1 = 25 deg), `decline` and `agent-off`
-get no offer. `agent-off` shows the gap of D33: a proposal that arrives while the agent is off is dropped for good.
+get no offer. `agent-off` shows the gap of D33: a proposal that arrives while the agent is off gets no offer. With
+Crow's seller Worker at b2186768 or later (D36) it is asked again every 900 s, at most 5 times, then dropped; with
+17ab3bcf it is dropped at once. With b2186768, `out-of-limits` also tells the buyer why, in a sealed decline.
 Exit 0 when the case ends as expected.
 
 Secrets, never printed: a JSON file (default ~/dev/roaas/secrets/staging.json) with STAGING_LAB_TOKEN and

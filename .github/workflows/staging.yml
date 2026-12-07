@@ -36,8 +36,11 @@ concurrency:
 
 env:
   STAGING_API: https://roaas-staging.roaas-cloud.workers.dev
-  CROW_COMMIT: 17ab3bcfaf8402906392ce4e691022dbf1f4eb3e     # as seller-worker.yml
-  WORKER_SHA256: 29a850e676e977b7a6fc9c3edec3ffe4379cb5f29649a1b4bc4246fcc916d052
+  # Crow main of 2026-12-05 (T-672: asks again after a 503 or 429; T-666: a refusal's reason reaches the buyer). Its
+  # Worker file is built by Crow's `pnpm build` (T-680) and matches the one crow.direct serves. Ahead of production
+  # (seller-worker.yml, still 17ab3bcf): staging tries a Crow commit first (D36).
+  CROW_COMMIT: b2186768f8069cfd3154369acd0d21e64bf0dda9
+  WORKER_SHA256: 70021d52311b70485a5050d7f047d8d3aad5373d2e46644793e4ccdbd394e092
   WRANGLER: wrangler@4.151.3
   CROW_OPERATORS: https://api.crow.direct,https://api2.crow.direct
   WRANGLER_SEND_METRICS: "false"
@@ -88,7 +91,7 @@ jobs:
       - name: Crow at the pinned commit
         uses: actions/checkout@v5
         with:
-          repository: rafaeldavid/crow
+          repository: crow-direct/crow
           ref: ${{ env.CROW_COMMIT }}
           path: .crow-src
           persist-credentials: false

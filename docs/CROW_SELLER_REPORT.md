@@ -3,7 +3,7 @@
 Written 2026-11-25. Sources:
 
 - the public documentation at https://crow.direct (`llms.txt`, `setup.txt`, `sell.txt`, `reference.txt`, `/problems/`);
-- the Crow repository https://github.com/rafaeldavid/crow at commit `1e6d0bc` (2026-11-25), read only. Nothing
+- the Crow repository https://github.com/crow-direct/crow (then `rafaeldavid/crow`) at commit `1e6d0bc` (2026-11-25), read only. Nothing
   was installed or run, and no Crow API was called.
 
 Items marked *(unverified)* come from summaries, not from the source text.

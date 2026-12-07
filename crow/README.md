@@ -24,7 +24,7 @@ PYTHONPATH=provider python -m roaas.cli offers build --fingerprint <lab key sha2
 lab mini PC, as found in the real recordings of 2026-11-25. If the key changes (for example a TPM or a token),
 rebuild everything and send buyers the new fingerprint out of band.
 
-**Checking with Crow's own code** (a built clone of github.com/rafaeldavid/crow):
+**Checking with Crow's own code** (a built clone of github.com/crow-direct/crow):
 
 ```bash
 node examples/check-terms.ts <roaas>/crow/template.json

@@ -17,6 +17,17 @@ const LAB_STATES = new Set(['claimed', 'awaiting_approval', 'running', 'failed',
 const STATUS_MAX_AGE_MS = 30_000;
 const VALIDATE_TIMEOUT_MS = 8_000;
 const VALIDATE_PER_MINUTE = 30;
+// Crow's seller Worker since T-672 (Crow 382e49dd, 2026-12-03) asks again after a 503 or 429 to a quote: after its
+// Retry-After, 10 to 900 s apart, at most 5 times while the request lasts. 900 s spreads the 5 over about an hour, enough
+// for the lab PC to restart. An older Worker drops the request on any error, as before (D33).
+const LAB_RETRY_AFTER_SEC = 900;
+const LAB_DOWN = new Set(['lab agent not connected', 'lab did not answer in time']);
+// Since T-666 (Crow 7cba170e), a 4xx answer to a quote with a short `reason` (at most 200 characters are kept) reaches the
+// buyer: Crow's Worker refuses with it (sellerReason) and, for a proposal from the request inbox, sends the buyer a
+// sealed decline with these words. Only words about the order go there, never the lab's state.
+const REASON_CHARS = 200;
+const reasonFor = (lead: string, details: unknown[]): string =>
+  `${lead}: ${details.map(String).join('; ')}`.replace(/\s+/g, ' ').slice(0, REASON_CHARS);
 const MAX_EPISODE_BYTES = 1_000_000;
 const CHUNK = 1_000_000;                  // SQLite rows hold at most 2 MB
 const DAY_MS = 86_400_000;
@@ -317,22 +328,25 @@ export class Lab extends DurableObject<Env> {
   private async quote(req: Request, origin: string): Promise<Response> {
     const body = (await req.json().catch(() => ({}))) as Json;
     const { order, error } = await checkScope(body.scope, this.env.ROBOT_ID);
-    if (error) return json({ error }, 400);
+    if (error) return json({ error, reason: reasonFor('The order cannot be read', [error]) }, 400);
     // The seller adapter does not pass the buyer to quote: the limit is global (the adapter has its own too).
     const buyer = typeof body.buyer === 'string' ? body.buyer.toLowerCase() : '';
     const n = this.sql.exec('SELECT COUNT(*) AS n FROM quotes WHERE created_ms > ?', Date.now() - 3_600_000).one().n as number;
     if (n >= Number(this.env.QUOTES_PER_HOUR)) return json({ error: 'too many quotes; try later' }, 429, { 'retry-after': '600' });
     const st = this.status();
-    if (!st.accepting) return json({ error: 'robot not available', reason: st.reason || 'robot not ready' }, 503);
-    if (st.queue >= Number(this.env.MAX_QUEUE)) return json({ error: 'queue full' }, 503, { 'retry-after': '1800' });
+    const busy = { 'retry-after': String(LAB_RETRY_AFTER_SEC) };
+    if (!st.accepting) return json({ error: 'robot not available', reason: st.reason || 'robot not ready' }, 503, busy);
+    if (st.queue >= Number(this.env.MAX_QUEUE)) return json({ error: 'queue full' }, 503, busy);
     const v = await this.askLab({ type: 'validate', order_text: body.scope.orderText });
-    if (!v.ok) return json({ error: 'order refused', errors: v.errors }, 422);
+    const errors: unknown[] = Array.isArray(v.errors) ? v.errors : [];
+    if (!v.ok && errors.some((e) => LAB_DOWN.has(String(e)))) return json({ error: 'robot not available', reason: String(errors[0]) }, 503, busy);
+    if (!v.ok) return json({ error: 'order refused', errors, reason: reasonFor("The lab's limits refuse this order", errors) }, 422);
     const pricing = this.pricing();
     const price = priceFor(pricing, body.scope.task, order);
     if (price.error) return json({ error: price.error }, 503);
     const ourDeliverSec = this.ourDeliverSec(pricing);
     const asked = P.askedTerms(body.options, price.amount!, ourDeliverSec);
-    if (asked.error) return json({ error: asked.error }, 400);
+    if (asked.error) return json({ error: asked.error, reason: reasonFor('The options cannot be used', [asked.error]) }, 400);
     let proposalId: string | null = null;
     if (asked.needsOperator) {                              // below our price or window: the operator decides (D30)
       const d = await this.proposalFor(body.scope, price.amount!, asked, v.estimate, origin);

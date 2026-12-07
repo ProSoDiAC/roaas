@@ -19,7 +19,7 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D35);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D36);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-03)
@@ -40,6 +40,9 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
   numbers recalibrated the recording estimate (`RECORDING_OVERHEAD_S` 15 s, interim).
 - **Safety guards of Crow's pilot bridge** are in the agent (D22); **Crow at `29814a5d`** (2026-11-30) checked
   and ported (D24).
+- **Crow at `b2186768`** (2026-12-05) checked on 2026-12-07 (D36): additive schema 0.19, nothing breaks; staging's
+  seller Worker pins it, production stays at `17ab3bcf` until after the 2026-12-09 tests. Crow's repository is now
+  `crow-direct/crow`; its Worker file is built by `pnpm build` (no longer in git).
 - **Approval (D27):**
   - `--approval on-site` (the default): `ENABLE <code>` at the arm for each job.
   - `--approval auto`: no ENABLE, for buyers holding a quote credential (Crow `quoteAuth`) **and** listed in the
@@ -105,8 +108,8 @@ cd provider && .venv/bin/python -m pytest -q                       # Python 3.14
 ROAAS_CLOUD_E2E=1 CROW_REPO=$HOME/dev/crow .venv/bin/python -m pytest -q   # + local Worker and Crow's own checks
 ```
 
-- **Crow's repository** is cloned and built in `~/dev/crow` (`git pull && corepack pnpm install --frozen-lockfile
-  && corepack pnpm build`). When it changes, rerun the tests with `CROW_REPO`: `tests/test_crow_checks.py`
+- **Crow's repository** (`github.com/crow-direct/crow`) is cloned and built in `~/dev/crow` (`git pull && corepack pnpm
+  install --frozen-lockfile && corepack pnpm build`; the build also writes `site/seller-worker.mjs` and its pin). When it changes, rerun the tests with `CROW_REPO`: `tests/test_crow_checks.py`
   compares our verdicts with Crow's `examples/check-delivery.ts`, check by check.
 - **A full deal on Crow's simulator:** `provider/.venv/bin/python scripts/crow_sim_rehearsal.py ~/dev/crow .
   <empty dir> provider/.venv/bin/python` must end `"kind":"released"`. Check afterwards that nothing still listens

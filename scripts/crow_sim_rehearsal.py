@@ -8,7 +8,7 @@ buy-with-signer.ts (Crow's buyer)                       ROaaS Worker (wrangler d
 Nothing touches a real robot (fake_dobot.py) or a real network (Crow's local chain, test tokens only).
 
 Usage, from the roaas repository:
-  python scripts/crow_sim_rehearsal.py <built clone of github.com/rafaeldavid/crow> . <empty work dir> <python with roaas deps> [--proposal]
+  python scripts/crow_sim_rehearsal.py <built clone of github.com/crow-direct/crow> . <empty work dir> <python with roaas deps> [--proposal]
 
 With --proposal (D30) the buyer proposes 1 tUSD below the list price and a 4-day window: the first quote is refused,
 the operator accepts through the email's one-time link (read from the Worker's log), and the second quote is offered
