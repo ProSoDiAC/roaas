@@ -144,7 +144,7 @@ def cmd_offers(a):
                             quote_auth=not a.no_quote_auth)
     (out / "template.json").write_text(ct.dumps(tmpl))
     (out / "seller.json").write_text(ct.dumps(cfg))
-    (out / "offers.json").write_text(ct.dumps(ct.offers_catalog(adapter, pricing, a.job_api)))
+    (out / "offers.json").write_text(ct.dumps(ct.offers_catalog(adapter, pricing, a.job_api, card_url=a.card)))
     print(f"[offers] wrote {out / 'template.json'} ({len(tmpl['checks'])} checks), {out / 'seller.json'}, "
           f"{out / 'offers.json'} ({len(adapter.task_types())} offers)")
 
@@ -466,6 +466,7 @@ def main(argv=None):
     p.add_argument("--out", default="crow")
     p.add_argument("--rehearsal", action="store_true", help="terms for simulator runs only (never for a deal)")
     p.add_argument("--no-quote-auth", action="store_true", help="let anyone ask for a quote (no buyer credential)")
+    p.add_argument("--card", help="URL of the seller Worker's card (agent.json): the catalogue tells buyers to order there")
     p.set_defaults(func=cmd_offers)
     p = sub.add_parser("scope")
     p.add_argument("order")

@@ -96,3 +96,29 @@ def test_offer_catalogue_is_generated_from_the_adapter():
     assert jw["order"]["params_schema"]["properties"]["waypoints"]["items"]["prefixItems"][0] == \
         {"type": "number", "minimum": env[0][0], "maximum": env[0][1]}
     assert cat["offers"][1]["order"]["params_schema"]["properties"]["repetitions"]["maximum"] == 10
+    assert "card" not in jw["how_to_order"]
+
+
+def test_offer_catalogue_offers_no_speed_above_the_unattended_limit():
+    from roaas.core.approval import EmailApproved
+    assert CR3A.public_limits()["max_speed_factor"] > EmailApproved.MAX_SPEED == 75      # the lab's own limit stays
+    for o in ct.offers_catalog(CR3A, {"token": "T"}, "https://roaas.example.app")["offers"]:
+        assert o["order"]["params_schema"]["properties"]["speed_factor"]["maximum"] == 75
+        assert o["limits"]["max_speed_factor"] == 75
+
+
+def test_offer_catalogue_sends_buyers_to_the_card_with_their_price_in_terms():
+    card = "https://seller.example.app/agent.json"
+    cat = ct.offers_catalog(CR3A, {"token": "T"}, "https://roaas.example.app", card_url=card)
+    for o in cat["offers"]:
+        how = o["how_to_order"]
+        assert how["card"] == card
+        assert "terms.price" in how["how"] and "Do not put options.offerPrice" in how["how"]
+        assert o["propose"]["how"].startswith("Only for a direct quote")
+
+
+def test_committed_catalogue_names_the_production_card():
+    import json
+    from pathlib import Path
+    cat = json.loads((Path(__file__).resolve().parents[2] / "crow" / "offers.json").read_text())
+    assert {o["how_to_order"]["card"] for o in cat["offers"]} == {"https://roaas-seller.roaas-cloud.workers.dev/agent.json"}

@@ -24,7 +24,7 @@
             "speed_factor": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
+              "maximum": 75,
               "description": "global speed in percent; 30 suggested"
             },
             "waypoints": {
@@ -113,7 +113,7 @@
           0,
           0
         ],
-        "max_speed_factor": 100,
+        "max_speed_factor": 75,
         "allowed_envelope_deg": [
           [
             -20,
@@ -161,6 +161,8 @@
       },
       "deliver_within_sec": 259200,
       "how_to_order": {
+        "card": "https://roaas-seller-staging.roaas-cloud.workers.dev/agent.json",
+        "how": "Read the card (a crow-agent card) and seal a proposal to its intake key, then post it to Crow's request inbox, as Crow's buyer tools do (https://crow.direct/buy.txt). The proposal's scope is the scope below; your price goes in the proposal's terms.price, in base units of the token below, at, under or over the list price. The lab's operator approves or declines every proposal: an approved one becomes an offer at your price, from the card's seller address. A longer delivery window than deliver_within_sec may go in the proposal's options.deliverWithinSec. Do not put options.offerPrice in a proposal: through the inbox a price below the list there gets no offer; terms.price is the way. An order the lab's limits refuse gets no offer, so validate it first at https://roaas-staging.roaas-cloud.workers.dev/api/validate.",
         "scope": {
           "task": "joint_waypoints",
           "orderText": "<the order, compact JSON>",
@@ -175,7 +177,7 @@
           "offerPrice": "<your price in base units, as a decimal string>",
           "deliverWithinSec": "<7201 to 1209600>"
         },
-        "how": "Add these to the quote's options. At or above the list price you are charged the list price; a longer window is granted at once. A lower price, or a shorter window, is decided by the lab's operator: the first quote is refused, the operator is notified, and the decision appears at status_url. Once it is 'accepted', ask for the same quote with the same options again within a day: the offer comes at your price. An accepted proposal serves one deal.",
+        "how": "Only for a direct quote, with a quote credential; through the card's request inbox, see how_to_order.how. Add these to the quote's options. At or above the list price you are charged the list price; a longer window is granted at once. A lower price, or a shorter window, is decided by the lab's operator: the first quote is refused, the operator is notified, and the decision appears at status_url. Once it is 'accepted', ask for the same quote with the same options again within a day: the offer comes at your price. An accepted proposal serves one deal.",
         "status_url": "https://roaas-staging.roaas-cloud.workers.dev/api/proposals/<orderSha256>"
       }
     },
@@ -202,7 +204,7 @@
             "speed_factor": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
+              "maximum": 75,
               "description": "global speed in percent; 30 suggested"
             },
             "waypoints": {
@@ -289,7 +291,7 @@
           0,
           0
         ],
-        "max_speed_factor": 100,
+        "max_speed_factor": 75,
         "allowed_envelope_deg": [
           [
             -20,
@@ -337,6 +339,8 @@
       },
       "deliver_within_sec": 259200,
       "how_to_order": {
+        "card": "https://roaas-seller-staging.roaas-cloud.workers.dev/agent.json",
+        "how": "Read the card (a crow-agent card) and seal a proposal to its intake key, then post it to Crow's request inbox, as Crow's buyer tools do (https://crow.direct/buy.txt). The proposal's scope is the scope below; your price goes in the proposal's terms.price, in base units of the token below, at, under or over the list price. The lab's operator approves or declines every proposal: an approved one becomes an offer at your price, from the card's seller address. A longer delivery window than deliver_within_sec may go in the proposal's options.deliverWithinSec. Do not put options.offerPrice in a proposal: through the inbox a price below the list there gets no offer; terms.price is the way. An order the lab's limits refuse gets no offer, so validate it first at https://roaas-staging.roaas-cloud.workers.dev/api/validate.",
         "scope": {
           "task": "repeatability",
           "orderText": "<the order, compact JSON>",
@@ -351,7 +355,7 @@
           "offerPrice": "<your price in base units, as a decimal string>",
           "deliverWithinSec": "<7201 to 1209600>"
         },
-        "how": "Add these to the quote's options. At or above the list price you are charged the list price; a longer window is granted at once. A lower price, or a shorter window, is decided by the lab's operator: the first quote is refused, the operator is notified, and the decision appears at status_url. Once it is 'accepted', ask for the same quote with the same options again within a day: the offer comes at your price. An accepted proposal serves one deal.",
+        "how": "Only for a direct quote, with a quote credential; through the card's request inbox, see how_to_order.how. Add these to the quote's options. At or above the list price you are charged the list price; a longer window is granted at once. A lower price, or a shorter window, is decided by the lab's operator: the first quote is refused, the operator is notified, and the decision appears at status_url. Once it is 'accepted', ask for the same quote with the same options again within a day: the offer comes at your price. An accepted proposal serves one deal.",
         "status_url": "https://roaas-staging.roaas-cloud.workers.dev/api/proposals/<orderSha256>"
       }
     }

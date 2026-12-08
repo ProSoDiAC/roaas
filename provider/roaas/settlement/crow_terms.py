@@ -238,9 +238,34 @@ def floats_in(node, path="") -> list:
     return []
 
 
-def offers_catalog(adapter, pricing: dict, job_api_base: str, limits: Optional[dict] = None) -> Dict[str, Any]:
-    """Agent-readable description of every task the adapter offers, generated, not hand-written."""
-    lim = limits or adapter.public_limits()
+def offers_catalog(adapter, pricing: dict, job_api_base: str, limits: Optional[dict] = None,
+                   card_url: Optional[str] = None) -> Dict[str, Any]:
+    """Agent-readable description of every task the adapter offers, generated, not hand-written.
+
+    `card_url`: the seller Worker's card (D33). With it, the catalogue tells a buyer to order through Crow's request
+    inbox, with its price in the proposal's terms.price: Crow's seller Worker drops a proposal whose quote waits for
+    the operator (options.offerPrice below the list, D30), so that option is for direct quotes only.
+
+    The speed a buyer may order is capped at the limit of runs with nobody at the arm (approval by email, D35, and
+    automatic, D27): the lab refuses a faster order at quote time in those modes, so the catalogue never offers it
+    (D38). The lab's own limits are unchanged."""
+    from ..core.approval import EmailApproved
+
+    lim = dict(limits or adapter.public_limits())
+    if "max_speed_factor" in lim:
+        lim["max_speed_factor"] = min(int(lim["max_speed_factor"]), EmailApproved.MAX_SPEED)
+    validate = job_api_base.rstrip("/") + "/api/validate"
+    via_card = {} if not card_url else {
+        "card": card_url,
+        "how": "Read the card (a crow-agent card) and seal a proposal to its intake key, then post it to Crow's "
+               "request inbox, as Crow's buyer tools do (https://crow.direct/buy.txt). The proposal's scope is the "
+               "scope below; your price goes in the proposal's terms.price, in base units of the token below, at, "
+               "under or over the list price. The lab's operator approves or declines every proposal: an approved "
+               "one becomes an offer at your price, from the card's seller address. A longer delivery window than "
+               "deliver_within_sec may go in the proposal's options.deliverWithinSec. Do not put options.offerPrice "
+               "in a proposal: through the inbox a price below the list there gets no offer; terms.price is the way. "
+               f"An order the lab's limits refuse gets no offer, so validate it first at {validate}.",
+    }
     offers = []
     for name, summary in adapter.task_types().items():
         p = pricing.get(name, {})
@@ -262,14 +287,17 @@ def offers_catalog(adapter, pricing: dict, job_api_base: str, limits: Optional[d
                       "amounts_base_units": {k: v for k, v in p.items() if k != "formula"}},
             "deliver_within_sec": pricing.get("deliver_within_sec", TIMING["deliverWithinSec"]),
             "how_to_order": {
+                **via_card,
                 "scope": {"task": name, "orderText": "<the order, compact JSON>", "nonce": "<the order's nonce>",
                           "orderSha256": "<sha256 of orderText>"},
-                "validate_first": job_api_base.rstrip("/") + "/api/validate",
+                "validate_first": validate,
                 "fingerprint": "sent by the lab out of band; it is pinned in every deal's signature check"},
             "propose": {
                 "options": {"offerPrice": "<your price in base units, as a decimal string>",
                             "deliverWithinSec": f"<{MIN_DELIVER_WITHIN_SEC} to {MAX_DELIVER_WITHIN_SEC}>"},
-                "how": "Add these to the quote's options. At or above the list price you are charged the list price; a "
+                "how": ("Only for a direct quote, with a quote credential; through the card's request inbox, see "
+                        "how_to_order.how. " if card_url else "")
+                       + "Add these to the quote's options. At or above the list price you are charged the list price; a "
                        "longer window is granted at once. A lower price, or a shorter window, is decided by the lab's "
                        "operator: the first quote is refused, the operator is notified, and the decision appears at "
                        "status_url. Once it is 'accepted', ask for the same quote with the same options again within "

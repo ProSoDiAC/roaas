@@ -682,4 +682,38 @@ fixes the bug, we drop it and take Crow's fix.
   4. Test on staging first, as here.
   5. `PATCH_INBOX_FETCH` goes the same way once (1) is fixed.
 
+**D38. Rafa's test is a real purchase: the catalogue leads to the card, and offers only what an unattended run takes.**
+The user, 2026-12-08: Rafa's test must be a real purchase, with no values agreed beforehand.
+
+- **What was proven before.** Every staging deal so far used one order: the three waypoints of 2026-11-25, speed 30 %,
+  199 tUSDC.
+- **Random orders on staging (2026-12-08).** `staging_e2e.py --order random` draws an order from the catalogue. Three
+  runs, all Released on Sepolia with the fake robot, the offer at the proposed price each time:
+  - 8 waypoints at 25 %, 289.35 tUSDC (list 250), the catalogue's 3-day window;
+  - repeatability, 1 waypoint x 8 at 14 %, 259.37 tUSDC (list 250);
+  - 7 waypoints at 31 %, 227.70 tUSDC (list 240), `options.deliverWithinSec` 4 days (`deliverBy` 4 days later).
+  Deliveries were 467 to 608 KB. A 660 s recording at 125 Hz makes a 5 Hz preview of about 300 KB, carried twice:
+  under Crow's 1 MiB at the longest order the lab accepts.
+- **Gaps found, with Crow's seller Worker at `17ab3bcf` in production.** It drops a request for good, and tells the
+  buyer nothing, when our quote fails for any reason, a 503 included:
+  1. The card does not lead to the catalogue, and the catalogue did not name the card: a buyer reading one could not
+     find how to order through the other.
+  2. The catalogue's `propose` told buyers to put a lower price in `options.offerPrice`. Through the inbox, that makes
+     a D30 proposal, whose 503 the Worker treats as a refusal.
+  3. The catalogue allowed speeds up to 100 %, but the lab refuses more than 75 % at quote time when runs are
+     approved by email (D35) or automatically (D27).
+  4. An order outside the limits, or one that arrives while the lab agent is off, gets no answer (D33, D37).
+- **Decided.**
+  - `offers build --card URL`: each offer's `how_to_order` names the seller Worker's card and says how to order
+    through Crow's request inbox, with the price in the proposal's `terms.price` and never in `options.offerPrice`;
+    `propose` says it is for direct quotes only. `crow/offers.json` names `roaas-seller`, `staging/crow/offers.json`
+    `roaas-seller-staging`.
+  - The catalogue offers speeds up to 75 % (`EmailApproved.MAX_SPEED`, the user's choice). The lab's own limits
+    (`public_limits.json`, the lab PC's robot info) are unchanged: on-site approval still runs up to 100 % for an
+    order that asks for it.
+  - Only `offers.json` changes: the seller Workers' configuration (`seller.json`, `template.json`) is byte-identical,
+    so only the job API is deployed.
+- **What Rafa gets.** The two public addresses, the catalogue (`/api/offers`) and the card (`/agent.json`), and no
+  order, price or waypoint from us. His agent picks them; the operator approves or declines from the email (D35).
+
 Open questions for Crow are tracked in `questions-for-crow.md`.
