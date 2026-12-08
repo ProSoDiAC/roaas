@@ -46,7 +46,9 @@ if (card?.type !== 'crow-agent' || !card.seller || !card.intake?.encryptionPubli
   throw new Error(`not a crow-agent card with an intake: ${JSON.stringify(card).slice(0, 300)}`);
 }
 const scope = JSON.parse(readFileSync(scopeFile, 'utf8'));
-const offer = (card.offers ?? []).find((o: { id: string }) => o.id.endsWith(`.${scope.task}`)) ?? { id: `dobot_cr3a.${scope.task}` };
+// The card's offer for this task (staging lists one per task), else its only offer (production lists `dobot_cr3a`).
+const offers: { id: string }[] = card.offers ?? [];
+const offer = offers.find((o) => o.id.endsWith(`.${scope.task}`)) ?? (offers.length === 1 ? offers[0] : { id: `dobot_cr3a.${scope.task}` });
 mkdirSync(store, { recursive: true });
 const signer = await B.makeKeys(store, { seller: card.seller, operators: OPS });
 say({ card: cardUrl, seller: card.seller, requestsTo: to, offer: offer.id, buyer: signer.address });

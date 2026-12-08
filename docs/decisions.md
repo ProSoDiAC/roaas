@@ -716,4 +716,26 @@ The user, 2026-12-08: Rafa's test must be a real purchase, with no values agreed
 - **What Rafa gets.** The two public addresses, the catalogue (`/api/offers`) and the card (`/agent.json`), and no
   order, price or waypoint from us. His agent picks them; the operator approves or declines from the email (D35).
 
+**D39. The lab's own test with the real arm is a production purchase by a throwaway buyer, approved by email.** The
+user, 2026-12-08: on 2026-12-09, first a test with the real arm, then Rafa's test, both approved by email (D35), with
+no ENABLE.
+
+- **Not on staging.** Staging's terms accept only a simulator run signed by the test key (D34). An agent driving the
+  real arm declines them ("rehearsal terms (simulator only) but this agent drives the real robot"), and the buyer's
+  payment would come back only after `deliverBy`.
+- **`scripts/real_test_buyer.py`**, on a test computer:
+  1. It checks `/api/status`: the agent online and accepting, approving by email (or `--any-approval`).
+  2. It writes the order: the three waypoints of 2026-11-25 at 30 %, or `--order random` as in D38.
+  3. It validates the order at `/api/validate`, so the lab PC answers.
+  4. It runs `crow_inbox_buyer.mts` against the production card, at the list price minus 1 tUSDC unless `--price`.
+  The operator approves from the email; the script prints each stage and ends `PASSED` when the deal is Released at
+  the proposed price. It never touches the robot. The buyer is a throwaway key funded from Crow's faucet (test
+  tokens), and the payment goes to our own selling address.
+- **Tested on staging** (`--target staging`, fake robot, agent in email mode, approval through the job API):
+  Released at 199 tUSDC, 147 s.
+- **`crow_inbox_buyer.mts`** names the card's only offer (`dobot_cr3a` in production) when no offer id ends in the
+  task.
+- **The day's guide** stays with the user (private notes): the lab PC in email mode, the test, Rafa's test, and the
+  way back to on-site approval at the end of the day.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

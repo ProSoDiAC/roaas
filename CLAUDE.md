@@ -19,7 +19,7 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D38);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D39);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-03)
@@ -48,6 +48,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 - **Catalogue (D38):** `crow/offers.json` names the seller Worker's card (`offers build --card`), tells buyers to put
   their price in the proposal's `terms.price`, and offers speeds up to 75 % (the unattended limit). Random orders from
   it Released on staging (`staging_e2e.py --order random`).
+- **A real-arm test (D39):** `scripts/real_test_buyer.py` buys one run on production as a throwaway buyer;
+  the operator approves from the email. Staging cannot drive the real arm.
 - **Approval (D27):**
   - `--approval on-site` (the default): `ENABLE <code>` at the arm for each job.
   - `--approval auto`: no ENABLE, for buyers holding a quote credential (Crow `quoteAuth`) **and** listed in the
