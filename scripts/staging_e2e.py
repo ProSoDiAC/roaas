@@ -20,6 +20,13 @@ decision D35, `--approval email`: a job runs only once the operator has approved
      (--by-email) or to answer on the seller Worker's /inbox page (--by-hand).
   6. Follows the deal to its end and prints the time of each stage.
 
+`--order random` (case `ok` only) replaces step 3's fixed order with one a buyer could pick from the catalogue
+(crow/offers.json), drawn with `--seed`: the task, 1 to 10 waypoints (1 to 5 for repeatability, with 2 to 10
+repetitions), every joint anywhere in the public envelope with 0 to 3 decimals, the speed up to the lab's limit for
+runs approved by email (75), a price anywhere from 80 % to 120 % of the list price, and sometimes a longer delivery
+window (options.deliverWithinSec, as in Rafa's test). Only orders the lab's own validation accepts are drawn, as a
+buyer that asks /api/validate first would send.
+
 Expected endings: `ok` is Released at the proposed price; `out-of-limits` (J1 = 25 deg), `decline` and `agent-off`
 get no offer. `agent-off` shows the gap of D33: a proposal that arrives while the agent is off gets no offer. With
 Crow's seller Worker at b2186768 or later (D36) it is asked again every 900 s, at most 5 times, then dropped; with
@@ -48,7 +55,8 @@ REPO = Path(__file__).resolve().parents[1]
 KIT = REPO / "kits" / "dobot_kit"
 sys.path.insert(0, str(REPO / "provider"))
 from roaas import USER_AGENT  # noqa: E402
-from roaas.core.tasks import encode_task  # noqa: E402
+from roaas.core.tasks import encode_task, parse_task  # noqa: E402
+from roaas.robots.dobot_cr3a.adapter import PUBLIC_LIMITS, DobotCR3A  # noqa: E402
 from roaas.settlement import crow_terms  # noqa: E402
 
 API = "https://roaas-staging.roaas-cloud.workers.dev"
@@ -56,6 +64,42 @@ SELLER = "https://roaas-seller-staging.roaas-cloud.workers.dev"
 OPS = "https://api.crow.direct,https://api2.crow.direct"
 PROVEN = [[12.5, -15, 25, 30, -40, 45], [-10, 18, -20, -50, 35, -90], [5, -22, 38, 70, 20, 120]]
 CASES = ("ok", "out-of-limits", "decline", "agent-off")
+PRICING = json.loads((REPO / "crow" / "pricing.json").read_text())
+EMAIL_MAX_SPEED = 75          # the lab's limit for runs approved by email (D35)
+WINDOWS = (None, None, 4 * 86400, 7 * 86400)     # no option (the catalogue's 3 days), or a longer window
+
+
+def random_order(rng, task_type, max_recording_s):
+    """An order a buyer could pick from the catalogue, its list price, and the order's description."""
+    adapter = DobotCR3A()
+    for _ in range(5000):
+        t = task_type or rng.choice(("joint_waypoints", "repeatability"))
+        n = rng.randint(1, 10 if t == "joint_waypoints" else 5)
+        wps = []
+        for _ in range(n):
+            point = []
+            for lo, hi in PUBLIC_LIMITS["allowed_envelope_deg"]:
+                digits = rng.choice((0, 1, 2, 3))
+                v = round(rng.uniform(lo, hi), digits)
+                point.append(int(v) if digits == 0 else v)
+            wps.append(point)
+        params = {"speed_factor": rng.randint(1, EMAIL_MAX_SPEED), "waypoints": wps}
+        if t == "repeatability":
+            params["repetitions"] = rng.randint(2, 10)
+        now = datetime.now(timezone.utc)
+        order = encode_task("dobot_cr3a", t, f"buyer-{now:%Y%m%dT%H%M%S}-{rng.randint(0, 9999):04d}",
+                            secrets.token_hex(16), params, issued_at_utc=f"{now:%Y-%m-%dT%H:%M:%SZ}")
+        task, _ = parse_task(order)
+        if not adapter.validate(task).ok or adapter.estimate(task).recording_upper_s > max_recording_s:
+            continue
+        p = PRICING[t]
+        units = n * params.get("repetitions", 1)
+        list_price = int(p["base"]) + int(p["per_waypoint"]) * units
+        est = adapter.estimate(task).recording_upper_s
+        what = (f"{t}, {n} waypoints" + (f" x {params['repetitions']}" if t == "repeatability" else "")
+                + f", speed {params['speed_factor']}%, recording up to {est:.0f} s, list {list_price / 1e6:g} tUSDC")
+        return order, list_price, what
+    sys.exit("[e2e] no random order passed the lab's validation in 5000 draws")
 
 T0 = time.time()
 stages = []
@@ -138,7 +182,15 @@ def main():
     ap.add_argument("--budget", default="205000000", help="the most the buyer pays, fee included")
     ap.add_argument("--speed", type=int, default=30)
     ap.add_argument("--offer-wait", type=int, help="seconds the buyer waits for an offer (default 900 for ok, else 120)")
+    ap.add_argument("--order", choices=("proven", "random"), default="proven",
+                    help="the order: the three waypoints of 2026-11-25, or one a buyer picks from the catalogue")
+    ap.add_argument("--seed", type=int, help="with --order random: the draw's seed (printed, to repeat a run)")
+    ap.add_argument("--task", choices=("joint_waypoints", "repeatability"), help="with --order random: this task only")
+    ap.add_argument("--max-recording", type=float, default=240,
+                    help="with --order random: the longest estimated recording to draw, s (the lab refuses over 600)")
     a = ap.parse_args()
+    if a.order == "random" and a.case != "ok":
+        sys.exit("[e2e] --order random is for --case ok")
 
     sec = json.loads(Path(a.secrets).read_text())
     lab_token, approver = sec.get("STAGING_LAB_TOKEN", ""), sec.get("STAGING_INBOX_APPROVERS", "").split(",")[0]
@@ -191,23 +243,41 @@ def main():
             mark("agent connected", "fake robot on this machine")
 
         # 3. The order and its scope.
-        waypoints = [list(w) for w in PROVEN]
-        if a.case == "out-of-limits":
-            waypoints[0][0] = 25
-        now = datetime.now(timezone.utc)
-        order = encode_task("dobot_cr3a", "joint_waypoints", f"staging-{now:%Y%m%dT%H%M%S}", secrets.token_hex(16),
-                            {"speed_factor": a.speed, "waypoints": waypoints}, issued_at_utc=f"{now:%Y-%m-%dT%H:%M:%SZ}")
-        (work / "order.json").write_bytes(order)
-        scope = crow_terms.scope_for_order(order)
-        (work / "order.scope.json").write_text(json.dumps(scope))
-        mark("order written", f"{len(waypoints)} waypoints, J1 {waypoints[0][0]}, speed {a.speed}%, sha {scope['orderSha256'][:12]}")
+        options = None
+        if a.order == "random":
+            import random
+            seed = a.seed if a.seed is not None else secrets.randbits(32)
+            rng = random.Random(seed)
+            order, list_price, what = random_order(rng, a.task, a.max_recording)
+            a.price = str(int(round(list_price * rng.uniform(0.8, 1.2), -4)))      # to 0.01 tUSDC
+            a.budget = str(int(a.price) + 10_000_000)
+            window = rng.choice(WINDOWS)
+            options = {"deliverWithinSec": window} if window else None
+            (work / "order.json").write_bytes(order)
+            scope = crow_terms.scope_for_order(order)
+            (work / "order.scope.json").write_text(json.dumps(scope))
+            mark("order drawn", f"seed {seed}: {what}; proposes {int(a.price) / 1e6:g} tUSDC"
+                 + (f", window {window // 86400} days" if window else "") + f", sha {scope['orderSha256'][:12]}")
+            print(f"  order | {order.decode()[:600]}", flush=True)
+        else:
+            waypoints = [list(w) for w in PROVEN]
+            if a.case == "out-of-limits":
+                waypoints[0][0] = 25
+            now = datetime.now(timezone.utc)
+            order = encode_task("dobot_cr3a", "joint_waypoints", f"staging-{now:%Y%m%dT%H%M%S}", secrets.token_hex(16),
+                                {"speed_factor": a.speed, "waypoints": waypoints}, issued_at_utc=f"{now:%Y-%m-%dT%H:%M:%SZ}")
+            (work / "order.json").write_bytes(order)
+            scope = crow_terms.scope_for_order(order)
+            (work / "order.scope.json").write_text(json.dumps(scope))
+            mark("order written", f"{len(waypoints)} waypoints, J1 {waypoints[0][0]}, speed {a.speed}%, sha {scope['orderSha256'][:12]}")
 
         # 4. The buyer.
         offer_wait = a.offer_wait or (900 if a.case == "ok" else 120)
         buyer_log, buyer_out = work / "buyer.log", work / "buyer.out"
         buyer = subprocess.Popen(
             ["node", str(REPO / "scripts" / "crow_inbox_buyer.mts"), f"{SELLER}/agent.json", str(work / "buyer-keys"),
-             str(work / "order.scope.json"), a.price, a.budget, str(offer_wait)],
+             str(work / "order.scope.json"), a.price, a.budget, str(offer_wait),
+             *([json.dumps(options)] if options else [])],
             cwd=work, stdin=subprocess.DEVNULL, stdout=open(buyer_out, "w"), stderr=open(buyer_log, "w"),
             env={**os.environ, "CROW_REPO": a.crow, "HOLDBACK_OPERATORS": OPS, "DELIVERY_TIMEOUT_S": "1800"})
         procs.append(buyer)

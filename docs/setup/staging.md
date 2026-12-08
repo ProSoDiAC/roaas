@@ -44,7 +44,12 @@ provider/.venv/bin/python scripts/staging_e2e.py --by-hand           # you appro
 provider/.venv/bin/python scripts/staging_e2e.py --case out-of-limits   # J1 = 25 deg: no offer
 provider/.venv/bin/python scripts/staging_e2e.py --case decline        # the operator declines: no offer
 provider/.venv/bin/python scripts/staging_e2e.py --case agent-off      # the agent is off: the proposal is dropped
+provider/.venv/bin/python scripts/staging_e2e.py --order random       # an order a buyer picks from the catalogue (D38)
 ```
+
+`--order random` draws what a buyer could ask for from `crow/offers.json`: the task, the waypoints and every joint
+in the envelope, the speed (up to 75), a price from 80 % to 120 % of the list, and sometimes a longer window. It
+prints the seed: `--seed N` repeats a draw, `--task` keeps one task, `--max-recording` bounds the run's length.
 
 The agent runs as the lab PC does with approval by email (D35, `--approval email`; `--approval simulator` runs every
 job as before). It prints each stage with its time and ends `PASSED` or `FAILED`; logs, the order and the episode stay in the work
