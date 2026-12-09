@@ -143,7 +143,11 @@ export class Lab extends DurableObject<Env> {
       .filter((t) => t > 0);
     if (next.length) await this.ctx.storage.setAlarm(Math.min(...next));
   }
-  private agent(): WebSocket | undefined { return this.ctx.getWebSockets('agent')[0]; }
+  /** The agent's socket. One replaced by a reconnect (acceptAgent closes it) stays listed until its peer answers the
+   *  close, which a connection that died silently never does, and send() on it throws: only an open socket counts. */
+  private agent(): WebSocket | undefined {
+    return this.ctx.getWebSockets('agent').filter((ws) => ws.readyState === WebSocket.READY_STATE_OPEN).pop();
+  }
   private pricing(): Pricing { return this.env.PRICING_JSON ? JSON.parse(this.env.PRICING_JSON) : (pricingFile as Pricing); }
   private job(id: string): Json | undefined { return this.sql.exec('SELECT * FROM jobs WHERE id = ?', id).toArray()[0] as Json | undefined; }
   private setState(id: string, state: string, detail = '') {
@@ -180,7 +184,14 @@ export class Lab extends DurableObject<Env> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(id); resolve({ ok: false, errors: ['lab did not answer in time'] }); }, VALIDATE_TIMEOUT_MS);
       this.pending.set(id, (v) => { clearTimeout(timer); resolve(v); });
-      ws.send(JSON.stringify({ ...msg, id }));
+      try {
+        ws.send(JSON.stringify({ ...msg, id }));
+      } catch (e) {
+        console.log(`askLab: send failed: ${e}`);
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolve({ ok: false, errors: ['lab agent not connected'] });
+      }
     });
   }
 
@@ -264,51 +275,56 @@ export class Lab extends DurableObject<Env> {
 
   // ------------------------------------------------------------------ HTTP, routed by the Worker
   async fetch(req: Request): Promise<Response> {
-    const url = new URL(req.url);
-    const p = url.pathname;
+    // Awaited, so that an error in any handler ends in the JSON 500 below, not in Cloudflare's error 1101.
     try {
-      if (p === '/status') return json(this.status());
-      if (p === '/validate') return this.validate(req);
-      if (p === '/crow/quote') return this.quote(req, url.origin);
-      if (p === '/crow/jobs') return this.start(req, url.origin);
-      let m = p.match(/^\/crow\/jobs\/([A-Za-z0-9-]{1,80})\/result$/);
-      if (m) return this.result(m[1]!);
-      if (p === '/lab/ws') return this.acceptAgent(req, url.origin);
-      let f = p.match(/^\/file\/t\/(job-[0-9a-f]{24})\.enc$/);
-      if (f) {
-        const data = this.getFile(`t/${f[1]}.enc`);
-        return data ? new Response(data, { headers: { 'content-type': 'application/octet-stream' } }) : json({ error: 'not found' }, 404);
-      }
-      m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(telemetry|episode)$/);
-      if (m && req.method === 'PUT') return m[2] === 'telemetry' ? this.putTelemetry(m[1]!, req) : this.putEpisode(m[1]!, req, url.origin);
-      if (p === '/lab/policy') return req.method === 'PUT' ? this.putPolicy(req) : this.getPolicy();
-      const op = p.match(/^\/lab\/ops\/(open|close|pause|resume)$/);
-      if (op && req.method === 'POST') return this.operator(op[1]!);
-      m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(retry|decline)$/);
-      if (m && req.method === 'POST') return m[2] === 'retry' ? this.retry(m[1]!, url.origin) : this.decline(m[1]!, req);
-      let pr = p.match(/^\/proposals\/([0-9a-f]{64})$/);
-      if (pr && req.method === 'GET') return this.proposalsOf(pr[1]!);
-      pr = p.match(/^\/proposal-link\/([A-Za-z0-9_-]{43})$/);
-      if (pr) return this.proposalLink(pr[1]!, req);
-      pr = p.match(/^\/(request|job)-link\/([A-Za-z0-9_-]{43})$/);
-      if (pr) return pr[1] === 'request' ? this.requestLink(pr[2]!, req) : this.jobLink(pr[2]!, req);
-      if (p === '/lab/inbox' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM inbox ORDER BY received_ms DESC LIMIT 50').toArray().map((r) => this.inboxView(r)));
-      pr = p.match(/^\/lab\/inbox\/(0x[0-9a-f]{64})\/(approve|decline)$/);
-      if (pr && req.method === 'POST') { const d = await this.decideRequest(pr[1]!, pr[2] as 'approve' | 'decline', 'roaas ops'); return json(d.error ? { error: d.error } : this.inboxView(d.row!), d.status); }
-      pr = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})$/);
-      if (pr && req.method === 'GET') return this.jobDetail(pr[1]!);
-      pr = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/approve$/);
-      if (pr && req.method === 'POST') { const d = this.approveJob(pr[1]!, 'roaas ops'); return json(d.error ? { error: d.error } : { ok: true, pushed: d.pushed }, d.status); }
-      if (p === '/lab/test-email' && req.method === 'POST') return this.testEmail();
-      if (p === '/lab/proposals' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM proposals ORDER BY created_ms DESC LIMIT 50').toArray().map((r) => P.publicView(r)));
-      pr = p.match(/^\/lab\/proposals\/(p-[0-9a-f]{24})\/(accept|refuse)$/);
-      if (pr && req.method === 'POST') { const d = this.decide(pr[1]!, pr[2] as 'accept' | 'refuse', 'roaas ops'); return json(d.error ? { error: d.error } : d.view, d.status); }
-      if (p === '/lab/jobs') return json(this.sql.exec('SELECT id, commitment_id, buyer, state, detail, deliver_by_ms, updated_ms, approved_by FROM jobs ORDER BY created_ms DESC LIMIT 50').toArray());
-      return json({ error: 'not found' }, 404);
+      return await this.route(req);
     } catch (e) {
       console.log(`internal: ${(e as Error).stack ?? e}`);
       return json({ error: 'internal' }, 500);
     }
+  }
+
+  private async route(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    if (p === '/status') return json(this.status());
+    if (p === '/validate') return this.validate(req);
+    if (p === '/crow/quote') return this.quote(req, url.origin);
+    if (p === '/crow/jobs') return this.start(req, url.origin);
+    let m = p.match(/^\/crow\/jobs\/([A-Za-z0-9-]{1,80})\/result$/);
+    if (m) return this.result(m[1]!);
+    if (p === '/lab/ws') return this.acceptAgent(req, url.origin);
+    let f = p.match(/^\/file\/t\/(job-[0-9a-f]{24})\.enc$/);
+    if (f) {
+      const data = this.getFile(`t/${f[1]}.enc`);
+      return data ? new Response(data, { headers: { 'content-type': 'application/octet-stream' } }) : json({ error: 'not found' }, 404);
+    }
+    m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(telemetry|episode)$/);
+    if (m && req.method === 'PUT') return m[2] === 'telemetry' ? this.putTelemetry(m[1]!, req) : this.putEpisode(m[1]!, req, url.origin);
+    if (p === '/lab/policy') return req.method === 'PUT' ? this.putPolicy(req) : this.getPolicy();
+    const op = p.match(/^\/lab\/ops\/(open|close|pause|resume)$/);
+    if (op && req.method === 'POST') return this.operator(op[1]!);
+    m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(retry|decline)$/);
+    if (m && req.method === 'POST') return m[2] === 'retry' ? this.retry(m[1]!, url.origin) : this.decline(m[1]!, req);
+    let pr = p.match(/^\/proposals\/([0-9a-f]{64})$/);
+    if (pr && req.method === 'GET') return this.proposalsOf(pr[1]!);
+    pr = p.match(/^\/proposal-link\/([A-Za-z0-9_-]{43})$/);
+    if (pr) return this.proposalLink(pr[1]!, req);
+    pr = p.match(/^\/(request|job)-link\/([A-Za-z0-9_-]{43})$/);
+    if (pr) return pr[1] === 'request' ? this.requestLink(pr[2]!, req) : this.jobLink(pr[2]!, req);
+    if (p === '/lab/inbox' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM inbox ORDER BY received_ms DESC LIMIT 50').toArray().map((r) => this.inboxView(r)));
+    pr = p.match(/^\/lab\/inbox\/(0x[0-9a-f]{64})\/(approve|decline)$/);
+    if (pr && req.method === 'POST') { const d = await this.decideRequest(pr[1]!, pr[2] as 'approve' | 'decline', 'roaas ops'); return json(d.error ? { error: d.error } : this.inboxView(d.row!), d.status); }
+    pr = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})$/);
+    if (pr && req.method === 'GET') return this.jobDetail(pr[1]!);
+    pr = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/approve$/);
+    if (pr && req.method === 'POST') { const d = this.approveJob(pr[1]!, 'roaas ops'); return json(d.error ? { error: d.error } : { ok: true, pushed: d.pushed }, d.status); }
+    if (p === '/lab/test-email' && req.method === 'POST') return this.testEmail();
+    if (p === '/lab/proposals' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM proposals ORDER BY created_ms DESC LIMIT 50').toArray().map((r) => P.publicView(r)));
+    pr = p.match(/^\/lab\/proposals\/(p-[0-9a-f]{24})\/(accept|refuse)$/);
+    if (pr && req.method === 'POST') { const d = this.decide(pr[1]!, pr[2] as 'accept' | 'refuse', 'roaas ops'); return json(d.error ? { error: d.error } : d.view, d.status); }
+    if (p === '/lab/jobs') return json(this.sql.exec('SELECT id, commitment_id, buyer, state, detail, deliver_by_ms, updated_ms, approved_by FROM jobs ORDER BY created_ms DESC LIMIT 50').toArray());
+    return json({ error: 'not found' }, 404);
   }
 
   private async validate(req: Request): Promise<Response> {
@@ -813,7 +829,9 @@ export class Lab extends DurableObject<Env> {
   // ------------------------------------------------------------------ the lab agent's WebSocket
   private acceptAgent(req: Request, origin: string): Response {
     if (req.headers.get('upgrade') !== 'websocket') return json({ error: 'WebSocket upgrade expected' }, 426);
-    for (const old of this.ctx.getWebSockets('agent')) old.close(4000, 'replaced by a new connection');
+    for (const old of this.ctx.getWebSockets('agent')) {
+      try { old.close(4000, 'replaced by a new connection'); } catch { /* already closing: its peer is gone */ }
+    }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], ['agent']);
     this.kvSet('origin', origin);
