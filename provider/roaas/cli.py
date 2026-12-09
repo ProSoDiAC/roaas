@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import USER_AGENT
 from .core import approval as approvals
+from .core import console
 from .core.model import Cancelled, Deal, NotReady
 from .core.packaging import build_delivery
 from .core.tasks import TaskError, parse_task
@@ -204,12 +205,19 @@ def cmd_agent(a):
                      signer=signers.make_signer(a.signer, a.keys_dir), out_dir=Path(a.out),
                      dashboard_port=a.dashboard_port, feedback_port=a.feedback_port, on_duty=not a.off_duty,
                      fetch_terms=crow_terms_fetcher(a.crow_operators), policy_key=policy_key)
+    # A click in the Windows console would pause the agent at its next line of output (2026-12-09: an approved job
+    # waited for Enter): QuickEdit off while the agent runs.
+    previous_mode, note = console.disable_quick_edit()
+    if note:
+        print("[agent] " + note)
     try:
         agent.run()
     except KeyboardInterrupt:
         agent.stop.set()
         halt_arm()
         print("\n[agent] stopped")
+    finally:
+        console.restore_mode(previous_mode)
 
 
 def halt_arm(wait_s: float = 20.0) -> bool:
