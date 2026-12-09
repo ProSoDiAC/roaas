@@ -16,6 +16,7 @@ from typing import List, Optional, Sequence
 
 from ...core.canonical import canonical, sha256_file, sha256_hex
 from ...core.model import CheckResult
+from ...core.tasks import ISSUED_AHEAD_MAX_S
 from .kit import dobot_proto as dp
 
 SPEC = dp.CR3A_SPEC
@@ -117,7 +118,9 @@ def verify_episode_dir(ep: Path, order_raw: Optional[bytes] = None, fingerprint:
     if issued and m.get("recorded_at_utc_iso"):
         t_i = dt.datetime.fromisoformat(issued.replace("Z", "+00:00"))
         t_r = dt.datetime.fromisoformat(m["recorded_at_utc_iso"].replace("Z", "+00:00"))
-        res.append(CheckResult("recorded-after-issued", t_r >= t_i))
+        # Orders dated up to ISSUED_AHEAD_MAX_S (60 s) ahead pass validation, so a recording may start a little
+        # before the order's own time: allow twice that.
+        res.append(CheckResult("recorded-after-issued", t_r >= t_i - dt.timedelta(seconds=2 * ISSUED_AHEAD_MAX_S)))
 
     rows, q, qd, ts = read_telemetry(ep / "telemetry.csv.gz")
     res.append(CheckResult("sample-count", len(rows) == m["stats"]["samples"], f"{len(rows)} samples"))

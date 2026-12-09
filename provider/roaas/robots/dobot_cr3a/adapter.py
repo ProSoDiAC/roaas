@@ -27,6 +27,7 @@ PUBLIC_LIMITS = json.loads((Path(__file__).parent / "public_limits.json").read_t
 MAX_RECORDING_S = 600
 MAX_REPETITIONS = 10
 MAX_REPEAT_WAYPOINTS = 5
+MIN_STEP_DEG = 2.0                  # consecutive targets closer than this in every joint: arrivals cannot tell them apart
 
 # Duration model, calibrated on the real CR3A (example_order.json at 30%: 8.9 s of motion, 2026-11-25).
 # Per segment, the slowest joint at peak speed takes D = |dq| / (vmax * speed). Real arm: D + 0.32 s.
@@ -97,11 +98,24 @@ class DobotCR3A:
         v.errors += [e for e in errs if not e.startswith(("order_id", "nonce", "issued_at_utc", "notes"))]
         v.warnings += [w for w in warns if "nonce shorter" not in w and "issued_at_utc" not in w]
         if v.ok:
+            v.errors += self._too_close(p["waypoints"], limits)
+        if v.ok:
             est = self.estimate(task, limits)
             if est.recording_upper_s > MAX_RECORDING_S:
                 v.errors.append(f"estimated recording up to {est.recording_upper_s:.0f} s exceeds the maximum "
                                 f"{MAX_RECORDING_S} s: fewer waypoints or repetitions, or a higher speed_factor")
         return v
+
+    @staticmethod
+    def _too_close(wps: List[list], limits: dict) -> List[str]:
+        """Consecutive targets of the program (home, the waypoints, home; repeatability goes home after each set)
+        closer than MIN_STEP_DEG in every joint: the arm does not move between them, so the delivery's arrival check
+        cannot see the second one, and the run fails Crow's checks after the arm has run (bug hunt 2026-12-09, L1)."""
+        pts = [("home", limits["home_deg"])] + [(f"waypoint {i}", w) for i, w in enumerate(wps)] \
+            + [("home", limits["home_deg"])]
+        return [f"{nb} is within {MIN_STEP_DEG:g}° of {na} in every joint: move it at least {MIN_STEP_DEG:g}° in one joint "
+                f"(the arm starts and ends at home by itself, so home is not a waypoint)"
+                for (na, a), (nb, b) in zip(pts, pts[1:]) if max(abs(x - y) for x, y in zip(a, b)) < MIN_STEP_DEG]
 
     def program(self, task: Task, limits: Optional[dict] = None) -> List[list]:
         home = (limits or PUBLIC_LIMITS)["home_deg"]

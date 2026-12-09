@@ -208,7 +208,30 @@ def cmd_agent(a):
         agent.run()
     except KeyboardInterrupt:
         agent.stop.set()
+        halt_arm()
         print("\n[agent] stopped")
+
+
+def halt_arm(wait_s: float = 20.0) -> bool:
+    """Ctrl+C in the agent window: a job in mid-motion runs in a daemon thread that would die with the process,
+    leaving the arm moving and enabled. Ask it to stop and disable the arm, and wait for that before exiting.
+    True when no motion is left running. Closing the window is not covered: Windows ends the process at once."""
+    import time
+    from .robots.dobot_cr3a import episode
+    episode.ABORT.set()
+    if episode.IDLE.is_set():
+        return True
+    print("\n[agent] Ctrl+C during a run: stopping and disabling the arm before exiting...", flush=True)
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        try:
+            if episode.IDLE.wait(0.2):
+                print("[agent] the arm is stopped and disabled.", flush=True)
+                return True
+        except KeyboardInterrupt:
+            print("[agent] still stopping the arm: wait a moment.", flush=True)
+    print("[agent] WARNING: could not confirm that the arm stopped. Press the emergency stop.", flush=True)
+    return False
 
 
 def _lab_http(cloud: str, token: str, method: str, path: str, body=None):

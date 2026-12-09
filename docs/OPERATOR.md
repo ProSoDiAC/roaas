@@ -139,6 +139,13 @@ The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1
 - **No policy, or none signed by the administrator:** nothing runs automatically; funded jobs wait.
 - **Ctrl+C in the agent window stops the agent, not the switches.** When it starts again, jobs that never reached
   the robot are sent again and may start. Pause first if you do not want that.
+- **Ctrl+C during a run stops and disables the arm** before the agent exits ("the arm is stopped and disabled"). If
+  it cannot confirm that within 20 s, it says so: press the emergency stop. **Closing the window does not do this**:
+  Windows ends the process at once, and the arm finishes its motion enabled. Never close the agent window while the
+  arm moves. (Before 2026-12-09, Ctrl+C behaved like closing the window.)
+- **`roaas ops retry` and `roaas ops decline` are not for a job the agent already holds** (queued, in its warning
+  or running): retry can run it twice, and the agent's next event undoes a decline. Use `roaas ops pause` to stop a
+  job before it moves, and the emergency stop once it moves. To be fixed (bug hunt 2026-12-09, S2, S3).
 - **No camera yet (D27):** the safety office's approval is reported by the user (2026-12-03); the camera comes
   later. Until then the pause switch is the only protection while someone is in the cell.
 

@@ -146,7 +146,21 @@ class LabAgent:
 
     def validate(self, order_text: str, quote: bool = True) -> dict:
         """The lab's rules for an order. `quote`: also the automatic-mode rules a quote must meet (at job time the
-        policy decides instead, and a missing policy makes the job wait rather than refuses it)."""
+        policy decides instead, and a missing policy makes the job wait rather than refuses it). Never raises: an
+        exception here would end the receive loop, so one public /api/validate could drop the agent's connection
+        (bug hunt 2026-12-09, R1)."""
+        try:
+            return self._validate(order_text, quote)
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "errors": [f"the order could not be checked ({type(e).__name__}): use plain numbers "
+                                            "and plain text"], "warnings": []}
+
+    def _validate(self, order_text: str, quote: bool) -> dict:
+        if crow_checks.count_hidden(order_text)["total"]:
+            # Crow's `hidden` check would reject the delivery after the run (bug hunt 2026-12-09, L3).
+            return {"ok": False, "errors": ["the order contains invisible or formatting characters (for example a "
+                                            "zero-width space or an emoji variation selector): use plain text"],
+                    "warnings": []}
         try:
             task, warnings = parse_task(order_text.encode("utf-8"))
         except TaskError as e:

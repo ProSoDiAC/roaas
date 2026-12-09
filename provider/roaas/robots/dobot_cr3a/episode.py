@@ -21,6 +21,7 @@ import io
 import os
 import re
 import statistics
+import threading
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -56,21 +57,42 @@ def preflight(db: Dashboard) -> None:
         print("    (firmware without RequestControl: TCP mode must be selected in DobotStudio Pro)")
 
 
+# Ctrl+C in `roaas agent` reaches only the main thread; the job runs in a daemon thread that would die with the
+# process in mid-motion, leaving the arm moving and enabled (bug hunt 2026-12-09, S1). The CLI sets ABORT and waits
+# for IDLE instead: _move then stops and disables the arm itself, on its own (controlling) dashboard connection.
+ABORT = threading.Event()
+IDLE = threading.Event()
+IDLE.set()
+
+
+class Aborted(RuntimeError):
+    pass
+
+
+def _check_abort() -> None:
+    if ABORT.is_set():
+        raise Aborted("stopped by the operator (Ctrl+C in the agent window)")
+
+
 def _move(db: Dashboard, rec: Recorder, program, speed: int, timeout: float, commands: List[str]) -> None:
     """The kit's run_program after the approval step. Always leaves the robot disabled."""
     enabled = False
+    IDLE.clear()
     try:
+        _check_abort()
+        enabled = True                  # before the command: if its reply is lost, the arm may be enabled anyway
         db.cmd("EnableRobot()")
-        enabled = True
         time.sleep(1.0)
         db.cmd(f"SpeedFactor({speed})")
         for p in program:
+            _check_abort()
             c = "MovJ(joint={" + ",".join(f"{v:g}" for v in p) + "})"
             db.cmd(c)
             commands.append(c)
         t0, seen_running, last_mode, warned = time.time(), False, None, False
         print("  waiting for the motion to finish (dashboard RobotMode)...")
         while time.time() - t0 < timeout:
+            _check_abort()
             m = db.robot_mode()
             if m != last_mode:
                 print(f"    t={time.time() - t0:5.1f} s  RobotMode {m} ({dp.ROBOT_MODE.get(m, '?')})")
@@ -92,12 +114,15 @@ def _move(db: Dashboard, rec: Recorder, program, speed: int, timeout: float, com
             raise RuntimeError(f"timeout: motion not finished within {timeout:.0f} s")
         time.sleep(0.5)
     finally:
-        if enabled:
-            for c in ("Stop()", "DisableRobot()"):
-                try:
-                    db.cmd(c, ok_codes=None)
-                except Exception:  # noqa: BLE001
-                    pass
+        try:
+            if enabled:
+                for c in ("Stop()", "DisableRobot()"):
+                    try:
+                        db.cmd(c, ok_codes=None)
+                    except Exception:  # noqa: BLE001
+                        pass
+        finally:
+            IDLE.set()
 
 
 def record(task: Task, *, program: List[list], speed: int, plan_text: str, host: str, robot_info: dict,

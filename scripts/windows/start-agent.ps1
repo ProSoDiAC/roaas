@@ -19,7 +19,7 @@ param(
 )
 
 if (-not $Approval) {
-    $Approval = if (Test-Path $ModeFile) { (Get-Content $ModeFile -TotalCount 1).Trim() } else { 'on-site' }
+    $Approval = if (Test-Path $ModeFile) { (Get-Content $ModeFile -TotalCount 1).Trim().ToLower() } else { 'on-site' }
     if ($Approval -notin @('on-site', 'email')) {
         Write-Host "$ModeFile says '$Approval': it must be on-site or email." -ForegroundColor Red
         return

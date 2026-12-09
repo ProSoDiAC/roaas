@@ -41,6 +41,9 @@ def parse_utc(s: str) -> dt.datetime:
     return t.astimezone(dt.timezone.utc)
 
 
+ISSUED_AHEAD_MAX_S = 60     # an order dated later than this ahead of the lab's clock is refused
+
+
 def parse_task(raw: bytes) -> Tuple[Task, List[str]]:
     """Parse an order file (new or legacy format). Returns (task, warnings); raises TaskError on bad input."""
     if len(raw) > MAX_ORDER_BYTES:
@@ -88,8 +91,11 @@ def parse_task(raw: bytes) -> Tuple[Task, List[str]]:
     issued = obj.get("issued_at_utc")
     if issued is not None:
         try:
-            if parse_utc(issued) > dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=5):
-                warnings.append("issued_at_utc is in the future (check the clock)")
+            if parse_utc(issued) > dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=ISSUED_AHEAD_MAX_S):
+                # Refused, not warned: the recording would predate the order and fail `recorded-after-issued` after
+                # the arm has run (bug hunt 2026-12-09, L2). A common cause: local time written with a Z.
+                errors.append("issued_at_utc is in the future: write the current UTC time (a minute in the past is "
+                              "fine), not local time with a Z")
         except (ValueError, AttributeError, TypeError) as e:
             errors.append(f"issued_at_utc: ISO 8601 UTC timestamp, e.g. 2026-11-18T10:00:00Z ({e})")
     notes = obj.get("notes")
