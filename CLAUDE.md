@@ -22,91 +22,63 @@ against deterministic checks; the payment is released only if they pass.
 The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D39);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
-## Status (2026-12-03)
+## Status (2026-12-09)
 
 | Phase | State |
 | --- | --- |
-| 1 Crow report, 2 architecture | ✅ `docs/CROW_SELLER_REPORT.md`, `docs/ARCHITECTURE.md` |
+| 1 Crow report, 2 architecture | ✅ `docs/CROW_SELLER_REPORT.md`, `docs/ARCHITECTURE.md` (the design as approved; how it runs now: `docs/INFRASTRUCTURE.md`) |
 | 3 core + CR3A adapter, 4 offers and checks, 6 operator CLI | ✅ |
-| 5 Crow testnet integration | 🟡 Full deal Released on Crow's **local simulator**; Worker **deployed** (D23) with prices (D25); Crow's own pilot Released on Sepolia with the real arm (D26). Seller Worker (Crow's code) on our Cloudflare, D33: deployed 2026-12-03, its call to the job API proven. Missing: a ROaaS deal on testnet |
+| 5 Crow testnet integration | ✅ Crow's seller Worker on our Cloudflare reads Crow's request inbox (D33); staging deals with the fake robot Released on Sepolia since 2026-12-03 (D34) |
 | 7 docs | ⏳ provider setup, adding a robot, offer authoring, buyer guide |
-| 8 one real testnet job on the CR3A, operator present | ⏳ |
+| 8 one real testnet job on the CR3A | ✅ 2026-12-09: production purchases by a throwaway buyer, approved by email (D35, D39), Released (first: `0x86c088da…830d`, 199 tUSDC) |
 
-- **Mini PC:** read-only checks, test suite and fake-robot rehearsal passed on 2026-11-26 (brief parts 1 and 3);
-  **part 4a passed on 2026-12-02**: the agent with the fake robot on the real Worker validated quotes sent through
-  the cloud (200 tUSDC for 3 waypoints; J1 = 25° refused). Run `roaas agent` in one window only: two agents with
-  the same token replace each other endlessly.
-- **Crow's one-run pilot** (D18) was **Released on 2026-12-01** (D26). It used Rafa's bridge, not ROaaS code. Its
-  numbers recalibrated the recording estimate (`RECORDING_OVERHEAD_S` 15 s, interim).
-- **Safety guards of Crow's pilot bridge** are in the agent (D22); **Crow at `29814a5d`** (2026-11-30) checked
-  and ported (D24).
-- **Crow at `b2186768`** (2026-12-05) checked on 2026-12-07 (D36): additive schema 0.19, nothing breaks; staging's
-  seller Worker pins it, production stays at `17ab3bcf` until after the 2026-12-09 tests. Crow's repository is now
-  `crow-direct/crow`; its Worker file is built by `pnpm build` (no longer in git).
-- **Workaround D37** (until Crow fixes Q15 (2)): both seller Workers keep Crow's inbox journal across restarts
-  (`PATCH_INBOX_JOURNAL`, beside `PATCH_INBOX_FETCH`). When Crow fixes it, the deploy stops: follow D37's steps.
-- **Catalogue (D38):** `crow/offers.json` names the seller Worker's card (`offers build --card`), tells buyers to put
-  their price in the proposal's `terms.price`, and offers speeds up to 75 % (the unattended limit). Random orders from
-  it Released on staging (`staging_e2e.py --order random`).
-- **A real-arm test (D39):** `scripts/real_test_buyer.py` buys one run on production as a throwaway buyer;
-  the operator approves from the email. Staging cannot drive the real arm.
-- **Approval (D27):**
+- **What runs in production:**
+  - the job API from `main` (deployed by `.github/workflows/deploy.yml`);
+  - the seller Worker `roaas-seller`: Crow `17ab3bcf` with two patches of ours, `PATCH_INBOX_FETCH` (Q15 (1)) and
+    `PATCH_INBOX_JOURNAL` (Q15 (2), D37). Staging's seller Worker pins Crow `b2186768` (D36);
+  - the lab agent on the mini PC: on-site approval by default, email approval when `C:\roaas\approval-mode.txt` says
+    `email` (D35). Run `roaas agent` in one window only: two agents with the same token replace each other endlessly.
+- **One proposal at a time.** Crow's seller Worker at `17ab3bcf` drops a request for good, and tells the buyer
+  nothing, when our quote fails: the agent off, the arm busy with another run (`ready` is false, 503), an order outside
+  the limits, an `options.offerPrice`. Start the agent before any proposal, and run no self-test during a buyer's test.
+- **Crow at `3a70f19b`** (2026-12-09) checked: schema 0.20 is additive (a `cure` notice when an adjudicator cannot
+  open a delivery), and Crow's buyer tool can validate an order at our `/api/validate` before proposing. Nothing to
+  change. Both Q15 problems are still in Crow's seller Worker, so both patches stay.
+- **Approval (D27, D35):**
   - `--approval on-site` (the default): `ENABLE <code>` at the arm for each job.
+  - `--approval email` (D35): no ENABLE; the operator approves each job from a one-time link in an email (a proposal
+    read from Crow's inbox, or the funded job); speed at most 75%, a 10 s warning. `start-agent.ps1` takes the mode
+    from `C:\roaas\approval-mode.txt`.
   - `--approval auto`: no ENABLE, for buyers holding a quote credential (Crow `quoteAuth`) **and** listed in the
     robot's **signed policy** (D28). The policy lives in the cloud and is signed by a workflow in the private repo
     `roaas-ops`, whose key exists only as a GitHub secret (D29). The lab PC verifies it and keeps only the public
-    key.
-    Current limits: speed at most 75%, at most 10 runs a day, a 10 s warning.
-  - `--approval email` (D35, the user's choice for now): no ENABLE; the operator approves each job from a one-time
-    link in an email (a proposal read from Crow's inbox, or the funded job); speed at most 75%, a 10 s warning.
-    The lab PC's `start-agent.ps1` takes the mode from `C:\roaas\approval-mode.txt`.
+    key. Current limits: speed at most 75%, at most 10 runs a day, a 10 s warning.
   - The operator's pause and off-duty switches hold funded jobs in the cloud.
-- **Price proposals (D30):** a buyer may add `options.offerPrice` (below the list) or a shorter
-  `options.deliverWithinSec` to a quote; the operator accepts or refuses from a one-time link in an email (or
-  `roaas ops accept|refuse`), and the buyer asks again. State: `GET /api/proposals/<orderSha256>`. Rehearsal:
-  `scripts/crow_sim_rehearsal.py … --proposal`. Emails go out once the user has set the Worker secrets
-  `RESEND_API_KEY` and `NOTIFY_TO` in the Cloudflare dashboard (`docs/setup/cloudflare.md`).
   - Safety office: approval reported by the user (2026-12-03); the camera comes later. What is still missing before
     a run with nobody at the arm: D27, "Before the first run with nobody at the arm".
+- **Catalogue (D38):** `crow/offers.json` names the seller Worker's card, tells buyers to put their price in the
+  proposal's `terms.price`, and offers speeds up to 75%.
+- **Price proposals (D30)** are for direct quotes only: `options.offerPrice` or a shorter
+  `options.deliverWithinSec`; the operator accepts or refuses from an email link (or `roaas ops accept|refuse`).
+  Through Crow's inbox the price goes in `terms.price` instead (Q13, D38).
 
 ## Next steps and who does them
 
-Prices (D25): 170 tUSDC + 10 per waypoint, so a 3-waypoint order costs 200. `crow/pricing.json` is in base units
-with 6 decimals (`"200000000"` = 200 tUSDC); a push to `main` rebuilds nothing by itself: run `offers build`
-(below), commit, push, and GitHub deploys.
-
-**D29 is in place (2026-12-02):**
-- GitHub deploys the Worker (`.github/workflows/deploy.yml`);
-- the private repo `matteopiccadaci/roaas-ops` signs and publishes policies; policy **v1** is live (Crow's buyer
-  agent, 75%, 10 runs a day, 10 s warning);
-- the Worker has `ADMIN_TOKEN`; `wrangler` is logged out on the user's Mac.
-
-1. **The user:** send Rafa, over a private channel (`docs/setup/cloudflare.md`):
-   - `crow/seller.json` and `crow/template.json`;
-   - `ADAPTER_KEY` (his adapter's `ROAAS_JOB_API_KEY`);
-   - both quote credentials (his adapter's `ROAAS_QUOTE_CREDENTIALS`), and the `rafa` one for Crow's buyer agent
-     (`CROW_QUOTE_CREDENTIAL`).
-
-   Then agree a first ROaaS testnet deal, with the rehearsal terms and the fake robot first. Rafa's next test
-   (week of 2026-12-07): his agent proposes a price 1 tUSDC below the list with a 4-day window, unannounced (D30).
-   He needs the `seller.json` with the D30 options, and the buyer address his agent will use (for the policy).
-
-   **Changed on 2026-12-03 (D33):** nothing is sent to Rafa but the card's address. Crow's own seller Worker runs
-   on our Cloudflare (`roaas-seller`), reads Crow's request inbox, and each proposal waits for the operator on its
-   `/inbox` page. Rafa's buyer reads `https://roaas-seller.roaas-cloud.workers.dev/agent.json` and puts its price in
-   `terms.price` (not `options.offerPrice`: Crow's Worker drops those, Q13). Its buyer address must be in the signed
-   policy only for automatic mode.
-2. **Agent:** renders of the new site (robot cards → detail screen), several variants for the user to choose.
-3. **The user, at the mini PC, once (D31):** `git pull`, then `scripts/windows/save-lab-token.ps1` and
-   `scripts/windows/install-autostart.ps1`: after the logon the agent starts by itself (real robot, on-site
-   approval), and the desktop's "ROaaS ops" window has everything set.
-   **When switching to automatic mode:**
-   - `git -C C:\roaas pull` and `pip install -e ".[agent,test]"`;
-   - `C:\roaas\admin-policy.pub`, with the line from `roaas-ops/admin-policy.pub`;
-   - the agent with `--approval auto --policy-key C:\roaas\admin-policy.pub` (`docs/OPERATOR.md`).
-4. **Agent:** refine `RECORDING_OVERHEAD_S` from the pilot's telemetry once the user copies it to the Mac.
-5. **The user + Rafa:** phase 8, one real ROaaS job on the CR3A, user watching at the arm.
-6. After each push, keep the fork in step: `gh repo sync ProSoDiAC/roaas --source matteopiccadaci/roaas`.
+1. **The user, 2026-12-09 afternoon:** Rafa's test (his buyer agent reads the card, proposes through Crow's inbox;
+   the operator approves from the email), then the lab PC back to on-site approval.
+2. **Agent, after Rafa's test, staging first:** the cloud fixes left from the 2026-12-09 bug hunt, among them a failed
+   job that keeps one of the three queue slots for three days, and `roaas ops retry` on a job the agent still holds.
+3. **The user's yes:** quote reuse (branch `quote-reuse`, the same ask gets the same quote; on staging only).
+4. **When Crow fixes Q15 (2):** production's seller Worker moves to Crow's current commit and the patches go (D37's
+   steps).
+5. **Before a run with nobody at the arm:** D27's list.
+6. **Agent:**
+   - the split between the service and the DOBOT CR3A: a classification first, no file moved without the user's
+     choice (moving `provider/`, `crow/` or `cloud/` deploys; the mini PC's shortcuts point into `scripts/windows/`);
+   - refine `RECORDING_OVERHEAD_S` (15 s, interim, D26) from the pilot's telemetry once the user copies it;
+   - phase 7 docs.
+7. **January 2027:** notifications other than email for what needs the operator.
+8. After each push, keep the fork in step: `gh repo sync ProSoDiAC/roaas --source matteopiccadaci/roaas`.
 
 ## Working here
 
@@ -124,11 +96,17 @@ ROAAS_CLOUD_E2E=1 CROW_REPO=$HOME/dev/crow .venv/bin/python -m pytest -q   # + l
 - **A whole deal on Sepolia with the fake robot (D34):** `provider/.venv/bin/python scripts/staging_e2e.py` against
   the staging pair (`roaas-staging`, `roaas-seller-staging`), from the Mac or any test computer; it must end
   `PASSED`. Setup and cases: `docs/setup/staging.md`. Never with the lab's token or key.
+- **A purchase on production, with the real arm (D39):** `scripts/real_test_buyer.py`, as a throwaway buyer; the
+  operator approves from the email. Never while a buyer's test is on (one proposal at a time).
+- **Prices (D25):** 170 tUSDC + 10 per waypoint. `crow/pricing.json` is in base units with 6 decimals
+  (`"200000000"` = 200 tUSDC); a push rebuilds nothing by itself: run `offers build` (below), commit, push.
+- **Branches:** one branch per change. Once it is merged into `main`, delete it here and on GitHub; an extra worktree
+  (`~/dev/roaas-<name>`) goes with its branch.
 - **Rebuild the Crow files:** `PYTHONPATH=provider python3 -m roaas.cli offers build --fingerprint <fp above>
   --job-api https://roaas.roaas-cloud.workers.dev --out crow`, and the same with `--out crow/rehearsal
   --pricing crow/pricing.json --rehearsal`. Never edit `crow/*.json` by hand, except `pricing.json`.
-- **Deploy:** push to `main`; `.github/workflows/deploy.yml` tests and deploys (D29). Nothing is deployed from a
-  personal computer. The Worker's secrets (`ADAPTER_KEY`, `LAB_TOKEN`, `ADMIN_TOKEN`) live in Cloudflare; the
+- **Deploy:** push to `main`; `.github/workflows/deploy.yml` tests and deploys (D29), but only for a change under
+  `cloud/`, `crow/` or `provider/` (docs and scripts deploy nothing). Nothing is deployed from a personal computer. The Worker's secrets (`ADAPTER_KEY`, `LAB_TOKEN`, `ADMIN_TOKEN`) live in Cloudflare; the
   user keeps backup copies of the first two. Never print them.
 - **Robot rules:** edit `policies/<robot>.json` in the private repo `roaas-ops`; its workflow signs and publishes
   on the commit (D28, D29).

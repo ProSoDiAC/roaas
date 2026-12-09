@@ -1,5 +1,9 @@
 # First real ROaaS job (phase 8): run-day guide
 
+> **Superseded (2026-12-09).** Phase 8 was done another way: a production purchase by a throwaway buyer,
+> `scripts/real_test_buyer.py`, approved by email (D35, D39). Stages B and C below assume Crow hosting our adapter,
+> which D33 replaced. Stage A (automatic mode with the simulated robot) still applies to automatic mode.
+
 Three stages. Each one proves a part of the chain before the arm moves for a buyer. The commands run on the lab
 PC (Windows PowerShell) unless stated otherwise. The cloud is `https://roaas.roaas-cloud.workers.dev`.
 

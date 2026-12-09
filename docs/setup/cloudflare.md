@@ -44,7 +44,7 @@ npx wrangler deploy                             # prints https://roaas.<your-sub
 ```
 
 - **Keep both values in a password manager.** Never put them in the repository or in a chat.
-  - `ADAPTER_KEY` goes to Rafa over a private channel, for the hosted adapter.
+  - `ADAPTER_KEY` goes to the seller Worker, as the repository secret `ROAAS_JOB_API_KEY` (D33).
   - `LAB_TOKEN` goes only to the mini PC.
 - **Check:** `https://roaas.<your-subdomain>.workers.dev/api/status` answers `"online": false` until the lab
   agent connects.
@@ -110,10 +110,10 @@ PYTHONPATH=provider python3 -m roaas.cli offers build --fingerprint 0e811c503e02
 cd cloud && npx wrangler deploy                 # the Worker serves crow/pricing.json and crow/offers.json
 ```
 
-Send Rafa `crow/seller.json` and `crow/template.json`, plus, over a private channel, `ADAPTER_KEY` and the
-quote credentials (`secrets/quote-credentials.json`). His adapter needs `ROAAS_JOB_API_KEY` = `ADAPTER_KEY`
-and `ROAAS_QUOTE_CREDENTIALS` = both credentials, comma-separated. Crow's buyer agent needs only its own
-credential, as `CROW_QUOTE_CREDENTIAL` (D27).
+Since D33 nothing goes to Crow: the seller Worker runs on our account and takes `crow/seller.json` and
+`crow/template.json` from the repository when `.github/workflows/seller-worker.yml` runs (section 1b). Run it after
+any change to those two files. A buyer needs only the card's address; a buyer quoting directly needs its own quote
+credential too (D27).
 
 ## 3. The lab agent (mini PC, Windows)
 
@@ -138,8 +138,9 @@ roaas agent --cloud https://roaas.<your-subdomain>.workers.dev --robot-info C:\d
   option `--crow-operators`), so the mini PC must reach them over the Wi-Fi.
 - **Ready:** the agent prints `connected to wss://…/api/lab/ws`. `/api/status` then shows `"accepting": true`
   when the robot is disabled (mode 4), in TCP mode, without alarms, and DobotStudio Pro is closed.
-- **Each funded job prints its program and asks for `ENABLE`.** Type it only with the emergency stop within
-  reach. Ctrl+C stops the agent, and the cloud then refuses new quotes.
+- **On-site mode: each funded job prints its program and asks for `ENABLE`.** Type it only with the emergency stop
+  within reach. In email mode (D35) the job waits for the email's Approve instead, then runs after a 10 s warning.
+  Ctrl+C stops the agent, and the cloud then refuses new quotes.
 - **The kit in `C:\dobot_kit` is not modified.** Crow's pilot bridge keeps working.
 
 ## 4. A rehearsal before the first live deal
@@ -147,8 +148,6 @@ roaas agent --cloud https://roaas.<your-subdomain>.workers.dev --robot-info C:\d
 - **On the Mac, a full deal on Crow's local simulator** (fake robot, local chain):
   `python scripts/crow_sim_rehearsal.py <built Crow clone> . <empty folder> <python>` must end
   `"kind":"released"`.
-- **On testnet with the fake robot,** Rafa deploys `crow/rehearsal/seller.json` and `template.json`
-  (simulator-only terms), and the agent runs against `fake_dobot.py` on the mini PC (`--host 127.0.0.1`,
-  without `--live`, and `--keys-dir C:\dobot_kit\keys` so the fingerprint matches the rehearsal terms). The
-  agent declines production terms on the simulator before asking anyone, and Crow's checks would refuse such a
+- **On testnet with the fake robot,** use the staging pair (D34, `docs/setup/staging.md`), from a test computer.
+  The agent declines production terms on the simulator before asking anyone, and Crow's checks would refuse such a
   run anyway.

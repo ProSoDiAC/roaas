@@ -1,6 +1,8 @@
 # ROaaS architecture (deliverable 2)
 
-**Status:** proposal of 2026-11-25, waiting for approval.
+**Status:** approved on 2026-11-25, and kept as written then. Later decisions changed some parts: Crow's own seller
+Worker runs on our Cloudflare account instead of a hosted adapter (D33), the operator approves from an email (D35),
+and a staging pair runs whole deals with the fake robot (D34). How it runs now: [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md).
 
 **Inputs:** the project brief, [`CROW_SELLER_REPORT.md`](CROW_SELLER_REPORT.md), [`decisions.md`](decisions.md)
 (D1–D17) and the open [`questions-for-crow.md`](questions-for-crow.md) (Q1–Q11).

@@ -58,6 +58,7 @@ flowchart LR
   P -- "deploys (by hand)" --> A
   S -- "publishes signed policy<br/>(ADMIN_TOKEN)" --> W
   P -. "git pull" .-> L
+  W -- "emails: Approve / Decline links (D35),<br/>funded, completed and paid" --> M["Operator's mailbox"]
 ```
 
 | Piece | Runs on | Job |
@@ -67,31 +68,45 @@ flowchart LR
 | **Lab agent** | Lab PC | It connects out, and nothing in the lab is reachable from the internet. It checks every order against the robot's own limits and runs approved jobs. It records, signs and checks the delivery before upload |
 | **`roaas` (public repo)** | GitHub | The code. Every change to `main` is tested and deployed by `.github/workflows/deploy.yml` |
 | **`roaas-ops` (private repo)** | GitHub | One policy file per robot. Its workflow signs a policy with the administrator's key and publishes it |
+| **Emails** | Resend, sent by the job API | Each proposal and each funded job reaches the operator with a one-time Approve / Decline link (D35); the last email says whether the deal was paid or refunded |
+
+**Staging (D34).** A second pair, `roaas-staging` and `roaas-seller-staging`, runs the same code with rehearsal
+terms, a test signing key and its own selling key. `scripts/staging_e2e.py` runs whole deals on Sepolia against it
+with the fake robot, from any test computer (`docs/setup/staging.md`). It cannot drive the real arm: the lab's agent
+declines rehearsal terms.
 
 ## 2. The life of one job
+
+The path in use since D33 and D35: the buyer proposes through Crow's request inbox, and the operator approves from
+an email.
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant B as Buyer
+  participant C as Crow operators + adjudicators
   participant A as Seller Worker (Crow's code, ours)
   participant W as ROaaS Worker
+  participant O as Operator (email)
   participant L as Lab agent
   participant R as Robot
-  participant C as Crow operators + adjudicators
 
-  B->>A: quote request + credential
-  A->>W: quote (scope: the order)
+  B->>A: read the card (agent.json) and the catalogue
+  B->>C: sealed proposal (the order, the price in terms.price)
+  A->>C: read the inbox, open the proposal
+  A->>W: quote (the order)
   W->>L: validate this order
-  L-->>W: OK (lab limits, speed ≤ policy) or refused
-  W-->>A: price (200 tUSDC for 3 waypoints)
-  A-->>B: offer
+  L-->>W: OK (lab limits, speed ≤ 75%) or refused
+  W-->>A: price (the request waits for approval)
+  W->>O: email with the order, buyer, prices, Approve / Decline
+  O->>W: Approve (one-time link)
+  W->>A: approve the request
+  A->>C: offer at the proposed price
   B->>C: agree and fund (escrow Held)
   A->>W: start
   W->>C: is it Held? which buyer? which order?
-  W->>L: job (only if on duty and not paused)
+  W->>L: job, marked approved (only if on duty and not paused)
   L->>C: read the deal's terms itself
-  L->>L: buyer in the signed policy? task, speed, runs today OK?
   L->>L: 10 s warning, pause checked again
   L->>R: enable, move, disable (recorded at 125 Hz)
   L->>L: sign, verify, run the deal's own checks
@@ -100,9 +115,17 @@ sequenceDiagram
   A->>C: deliver
   C->>C: adjudicators run the checks
   C-->>B: Released: payment to the lab, key to the buyer
+  W->>O: email (completed and paid)
 ```
 
-In on-site mode, step 13 is replaced by the operator typing `ENABLE <code>` at the lab PC.
+- **If the quote fails** (agent off, arm busy, order outside the limits), the seller Worker drops the request and
+  the buyer hears nothing (D38): one proposal at a time.
+- **Other ways to approve:** the operator can also answer a request on the seller Worker's `/inbox` page, or with
+  `roaas ops approve`. A buyer holding one of our quote credentials can ask the seller Worker's `/quote` directly;
+  its funded job then gets an Approve link of its own.
+- **Other approval modes on the lab PC (D27):** in on-site mode the operator also types `ENABLE <code>` at the lab PC,
+  in place of the warning at step 17. In automatic mode the lab PC runs the job without anyone's approval, only for a
+  buyer holding a quote credential and listed in the signed policy (D28).
 
 ## 3. Administration: code and rules
 
@@ -143,7 +166,10 @@ flowchart TB
 | Inbox approval credential | The operator, on the seller Worker's `/inbox` page | Seller Worker (`INBOX_APPROVERS`); `roaas` secret `ROAAS_INBOX_APPROVERS` | User's backup |
 | Owner key | Exports the seller Worker's journal | `roaas` secret `ROAAS_SELLER_OWNER_KEY` only | None, on purpose |
 | `CLOUDFLARE_API_TOKEN` | Deploy workflow | `roaas` secret | None (new one from the dashboard) |
+| `INBOX_APPROVER` | Job API → seller Worker's `/requests` (approval by email, D35) | Job API secret, set by the deploy from `ROAAS_INBOX_APPROVERS` | User's backup (the inbox credential) |
+| `RESEND_API_KEY`, `NOTIFY_TO` | Job API → the operator's emails | Job API secrets (the address is a secret because this repository is public) | None needed (a new key from Resend) |
 | Robot signing key | Lab agent (signs recordings) | Lab PC | User's backup |
+| Staging's own set | The staging pair (D34) | Repository secrets `STAGING_*`; the test signing key on the test computer only | User's backup |
 
 The public half of each key is not secret: the robot key's fingerprint is in `crow/template.json`, and the
 policy key's public line is in `roaas-ops/admin-policy.pub`.
@@ -155,7 +181,8 @@ policy key's public line is in `roaas-ops/admin-policy.pub`.
 | Quote credential at the seller Worker; the operator's approval on `/inbox` for proposals | Strangers getting offers |
 | Buyer listed in the signed policy | A leaked credential, or a misconfigured adapter |
 | Lab limits checked on the lab PC | Orders outside the envelope (rejected, never clamped) |
-| Policy speed cap (75%) and runs a day (10) | Fast or repeated runs without a person |
+| The operator's Approve, from the email (D35) or `ENABLE` at the arm (on-site) | Runs nobody decided |
+| Speed at most 75% without `ENABLE` (email and automatic modes); runs a day (10, policy) | Fast or repeated runs without a person |
 | Terms read from Crow by the lab PC | A cloud that lies about the deal; rehearsal terms on the real robot, or the reverse |
 | Operator switches: `roaas ops pause`, `close` | Runs while someone is in the cell. **Pause before entering** |
 | 10 s warning, pause checked again | A pause typed at the last moment |
@@ -173,5 +200,5 @@ the cell will come later. What is still missing before a run with nobody at the 
 4. **Its rules:** `policies/<robot>.json` in `roaas-ops`, committed.
 5. **Its Crow files:** `roaas offers build`, for its template and adapter settings.
 
-Details: `docs/ARCHITECTURE.md` (design), `docs/decisions.md` (D1–D29, the reasons), `docs/OPERATOR.md`
+Details: `docs/ARCHITECTURE.md` (design), `docs/decisions.md` (D1–D39, the reasons), `docs/OPERATOR.md`
 (the operator's day).

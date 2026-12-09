@@ -1,5 +1,8 @@
 # Brief for the coding agent on the lab mini PC (Windows 10)
 
+> **Parts 1 to 4a were done** between 2026-11-26 and 2026-12-02. Since then the mini PC starts the agent at logon
+> (D31) and can approve by email (D35): see `docs/OPERATOR.md`. The hard rules below still hold.
+
 You are helping a PhD student prepare the lab's robot PC for ROaaS. ROaaS sells recorded robot runs
 through Crow, on a **test network with test tokens worth nothing**.
 
