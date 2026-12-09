@@ -66,6 +66,7 @@ flowchart LR
 | **Seller Worker** (Crow's own code, D33) | Our Cloudflare | Talks to buyers and to Crow, and holds the selling key. It publishes our card, reads Crow's request inbox (each proposal waits for the operator on its `/inbox` page), serves direct quotes only to holders of one of our credentials, offers and delivers. Its settings are `crow/seller.json` and `crow/template.json`, deployed by `.github/workflows/seller-worker.yml` |
 | **Worker + Durable Object** | Our Cloudflare | The job API. It keeps quotes and the job queue, receives deliveries, holds the robot's signed policy and the operator's switches, and refuses quotes when the robot is not ready |
 | **Lab agent** | Lab PC | It connects out, and nothing in the lab is reachable from the internet. It checks every order against the robot's own limits and runs approved jobs. It records, signs and checks the delivery before upload |
+| **Remote access** (D40) | Lab PC, Tailscale | The operator reaches the lab PC's own session by Remote Desktop, from their tailnet only and for maintenance only (restart the agent, log on after a restart). Tailscale there accepts no subnet routes, so the robot stays reached over Ethernet only (`docs/setup/remote-access.md`) |
 | **`roaas` (public repo)** | GitHub | The code. Every change to `main` is tested and deployed by `.github/workflows/deploy.yml` |
 | **`roaas-ops` (private repo)** | GitHub | One policy file per robot. Its workflow signs a policy with the administrator's key and publishes it |
 | **Emails** | Resend, sent by the job API | Each proposal and each funded job reaches the operator with a one-time Approve / Decline link (D35); the last email says whether the deal was paid or refunded |
@@ -200,5 +201,5 @@ the cell will come later. What is still missing before a run with nobody at the 
 4. **Its rules:** `policies/<robot>.json` in `roaas-ops`, committed.
 5. **Its Crow files:** `roaas offers build`, for its template and adapter settings.
 
-Details: `docs/ARCHITECTURE.md` (design), `docs/decisions.md` (D1–D39, the reasons), `docs/OPERATOR.md`
+Details: `docs/ARCHITECTURE.md` (design), `docs/decisions.md` (D1–D40, the reasons), `docs/OPERATOR.md`
 (the operator's day).

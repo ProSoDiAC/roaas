@@ -738,4 +738,35 @@ no ENABLE.
 - **The day's guide** stays with the user (private notes): the lab PC in email mode, the test, Rafa's test, and the
   way back to on-site approval at the end of the day.
 
+**D40. Remote access to the lab PC: Tailscale and Remote Desktop, for maintenance only.** The user, 2026-12-09:
+reach the lab PC from home, as the user already reaches another robot of the lab, with the coding agent on the lab PC
+doing as much of the setup as it can.
+
+- **Why.** The service needs the agent online: in production a proposal that arrives while the agent is off is lost
+  (D37). Until now, a stopped agent or a Windows Update restart meant going to the lab.
+- **How.**
+  - Tailscale on the lab PC, set up to change nothing in how it reaches the robot or the internet. It runs
+    unattended, accepts no subnet routes, offers none, uses no exit node, no Tailscale DNS, and no serve or funnel.
+  - Windows Remote Desktop with Network Level Authentication, reachable only from Tailscale addresses: the firewall
+    rule `ROaaS-RDP-Tailscale`, with Windows' own Remote Desktop rules off.
+  - The PC never sleeps on mains power, and Tailscale's key does not expire for this machine.
+  - `scripts/windows/remote-access.ps1` reports (read-only) and applies; the guide is `docs/setup/remote-access.md`.
+- **Accepted routes are a safety matter, not only a network one.** Tailscale on Windows accepts other devices'
+  subnet routes by default. A device of the tailnet that routes a network containing `192.168.5.1` (another lab robot
+  behind a subnet router, for example) could then receive this PC's robot commands. So the first login already sets
+  `--accept-routes=false`, and the report stops on it.
+- **Amends D3 for the PC, not for the agent.** The agent still makes outbound connections only. The PC now accepts
+  Remote Desktop from the operator's tailnet.
+- **Remote Desktop rather than SSH.**
+  - The agent runs in a window of the operator's session (D31), and Remote Desktop opens that same session.
+  - A program started over SSH ends with the SSH session.
+  - The lab token saved with DPAPI is usually not readable in an SSH session that logged in with a key.
+- **Limits.** This is maintenance only:
+  - no `ENABLE` from home: on-site means someone at the arm, and from home there is email approval (D35);
+  - no alarm cleared, no arm enabled, no DobotStudio Pro from home: there is no camera yet;
+  - Ctrl+C, never the window's X, to stop the agent during a run.
+- **Accepted risk.** Whoever holds the tailnet's login account and the Windows password controls this PC. The login
+  account has two-factor authentication. If others share the tailnet, an access rule limits this PC to the operator's
+  devices.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

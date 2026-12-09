@@ -111,6 +111,8 @@ Run `roaas ops close`, then Ctrl+C in window 1. With the agent stopped, Crow quo
   let them wait if you will be back before their deadline.
 - **A delivery deadline passes without a delivery.** Crow refunds the buyer the price and the fee
   automatically. There is no penalty beyond not being paid.
+- **The agent is offline and you are not in the lab.** Connect with Remote Desktop over Tailscale (D40):
+  `docs/setup/remote-access.md`, part C. Never `ENABLE` from home.
 - **Emergency.** The emergency stop always comes first. The software leaves the robot disabled at the end of
   every run and on every error.
 

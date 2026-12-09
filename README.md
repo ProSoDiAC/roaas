@@ -50,8 +50,9 @@ plug in later as adapters, without changing the core.
 
 | Path | What it is |
 | --- | --- |
-| `scripts/windows/` | `start-agent.ps1` (the agent at logon, approval mode from `C:\roaas\approval-mode.txt`), `install-autostart.ps1`, `save-lab-token.ps1`, `roaas-env.ps1` (D31). The mini PC's shortcuts point here |
+| `scripts/windows/` | `start-agent.ps1` (the agent at logon, approval mode from `C:\roaas\approval-mode.txt`), `install-autostart.ps1`, `save-lab-token.ps1`, `roaas-env.ps1` (D31), `remote-access.ps1` (Remote Desktop over Tailscale, D40). The mini PC's shortcuts point here |
 | `docs/setup/minipc-network.md`, `minipc-agent-brief.md` | The mini PC's network, and the brief for its coding agent |
+| `docs/setup/remote-access.md` | Remote access to the mini PC from home (Tailscale + Remote Desktop, D40), set up by its coding agent |
 
 ## Safety rules
 

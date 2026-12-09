@@ -19,7 +19,7 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D39);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D40);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-09)
@@ -56,6 +56,10 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
   - The operator's pause and off-duty switches hold funded jobs in the cloud.
   - Safety office: approval reported by the user (2026-12-03); the camera comes later. What is still missing before
     a run with nobody at the arm: D27, "Before the first run with nobody at the arm".
+- **Remote access to the lab PC (D40):** Tailscale + Remote Desktop, reachable only from the operator's tailnet,
+  for maintenance only (restart the agent, log on after a restart, `git pull`). Set up by the coding agent on the lab
+  PC with `docs/setup/remote-access.md` and `scripts/windows/remote-access.ps1`; Tailscale there never accepts subnet
+  routes.
 - **Catalogue (D38):** `crow/offers.json` names the seller Worker's card, tells buyers to put their price in the
   proposal's `terms.price`, and offers speeds up to 75%.
 - **Price proposals (D30)** are for direct quotes only: `options.offerPrice` or a shorter
