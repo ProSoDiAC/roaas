@@ -23,7 +23,8 @@ against deterministic checks; the payment is released only if they pass.
   device has `docs/devices/<id>/` and `scripts/devices/<id>/`. The CR3A is in production. The **ModalAI Starling 2**
   drone has its first task built, `sensor_capture` (D42: motors off, `voxl-logger` over SSH, signed; proven with a fake
   drone on the local Worker and Crow's simulator, and with one real 15 s capture from the Mac; not deployed; its
-  staging pair `roaas-starling-staging` is written, `staging/starling/`, not deployed), and a flight task as a plan
+  staging pair `roaas-starling-staging` + `roaas-seller-starling-staging` is deployed, run 49552286261, and its first
+  deal with the fake drone was Released on Sepolia), and a flight task as a plan
   (`docs/devices/modalai_starling_2/README.md`). It takes on-site approval only (`unattended = False`). One Worker per
   device by `ROBOT_ID` (`cloud/src/devices.ts`; the drone's Crow files in `crow/devices/modalai_starling_2/`).
   `tests/test_devices.py` keeps device code out of the service.
@@ -87,9 +88,9 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 5. **Before a run with nobody at the arm:** D27's list.
 6. **Agent:**
    - the drone (D42): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:
-     its SSH key on the drone, the probe); deploy its staging pair (workflow "Staging drone", the user's yes) and run
-     `scripts/staging_e2e.py --robot modalai_starling_2`; then production (the mini PC's drone signing key, its terms,
-     a deploy workflow for `roaas-starling`); the flight task later;
+     its SSH key on the drone, done by the user; the root password stays the default, the user's choice); then
+     production (the mini PC's drone signing key, its terms, a deploy workflow for `roaas-starling`, its lab token);
+     the flight task later (the drone has not flown yet);
    - refine `RECORDING_OVERHEAD_S` (15 s, interim, D26) from the pilot's telemetry once the user copies it;
    - phase 7 docs.
 7. **January 2027:** notifications other than email for what needs the operator.

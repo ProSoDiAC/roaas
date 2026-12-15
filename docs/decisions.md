@@ -829,6 +829,8 @@ ModalAI Starling 2 records its sensors, and a flight task comes later on the sam
   "Staging drone", secrets `STARLING_STAGING_*`), tested by `scripts/staging_e2e.py --robot modalai_starling_2` with the
   fake drone. The seller Worker's scripts take the device and its tasks from the terms (the CR3A's configuration hash is
   unchanged). On the mini PC the drone's agent has its own shortcuts and token (`-Robot modalai_starling_2` in
-  `scripts/windows/`), beside the CR3A's: `docs/devices/modalai_starling_2/minipc.md`.
+  `scripts/windows/`), beside the CR3A's: `docs/devices/modalai_starling_2/minipc.md`. Deployed on 2026-12-15 (run
+  49552286261, staging selling key `0xaa7a…e113`); the first deal, a 30 s capture by the fake drone proposed at
+  109 tUSDC, was Released on Sepolia 89 s after the start (`0x8cc85c65…72d8`, delivery 65,284 bytes).
 
 Open questions for Crow are tracked in `questions-for-crow.md`.
