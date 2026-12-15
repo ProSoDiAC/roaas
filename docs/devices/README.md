@@ -8,7 +8,7 @@ device only through its adapter (D41).
 | Device | Id | State | Its folder |
 | --- | --- | --- | --- |
 | DOBOT CR3A (6-axis arm) | `dobot_cr3a` | In production since 2026-12-09 | [`dobot_cr3a/`](dobot_cr3a/README.md) |
-| ModalAI Starling 2 (indoor drone, VOXL 2 with PX4) | `modalai_starling_2` | Plan: the map of a space; questions first | [`modalai_starling_2/`](modalai_starling_2/README.md) |
+| ModalAI Starling 2 (indoor drone, VOXL 2 with PX4) | `modalai_starling_2` | `sensor_capture` built and proven on the simulator (D42); not deployed. A flight task: plan | [`modalai_starling_2/`](modalai_starling_2/README.md) |
 
 ## The boundary
 
@@ -29,9 +29,9 @@ device only through its adapter (D41).
 - **Deployment: one job API per device.** A job API Worker serves one device (`ROBOT_ID`) and one lab agent
   (`cloud/wrangler.jsonc`: "one Worker and one SQLite Durable Object per robot"). A second device gets its own
   Worker, its own seller Worker and card, its own Crow files (template, seller configuration, catalogue, prices), its
-  own lab token and signing key, and its own policy in `roaas-ops`. Today the Worker bundles `crow/offers.json` and
-  `crow/pricing.json`: before a second device's Worker is deployed, those two must come from that device's own folder
-  (a decision for then, not built yet).
+  own lab token and signing key, and its own policy in `roaas-ops`. The Worker bundles every device's catalogue and
+  prices and serves the ones of its `ROBOT_ID` (`cloud/src/devices.ts`): the CR3A's in `crow/`, another device's in
+  `crow/devices/<id>/` (D42).
 
 ## Adding a device
 

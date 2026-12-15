@@ -1,0 +1,13 @@
+{
+  "model": "ModalAI Starling 2 (PX4 Developer Kit)",
+  "controller_firmware": "VOXL 2, voxl-suite 1.6.0, PX4 1.14",
+  "min_duration_s": 10,
+  "max_duration_s": 60,
+  "motions": ["still", "handheld"],
+  "min_battery_percent": 25,
+  "min_free_mb": 2048,
+  "min_vio_ok_permille": 900,
+  "still_max_displacement_mm": 150,
+  "handheld_min_path_mm": 2000,
+  "space_mm": [[-15000, 15000], [-15000, 15000], [-5000, 5000]]
+}

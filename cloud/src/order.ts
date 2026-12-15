@@ -50,12 +50,19 @@ export async function checkScope(scope: unknown, robotId: string, tasks: string[
 const BASE_UNITS = /^(0|[1-9][0-9]{0,30})$/;
 
 /** Price in base units (decimal string), from pricing.json: base + per_waypoint x waypoints, times the order's
- *  repetitions when the task's formula names them (the CR3A's repeatability). */
+ *  repetitions when the task's formula names them (the CR3A's repeatability); or base + per_second x duration_s
+ *  when the task is priced by the second (the Starling 2's sensor_capture). */
 export function priceFor(pricing: Pricing, task: string, order: any): { amount?: string; error?: string } {
   const p = pricing[task] as Record<string, string> | undefined;
   if (!p || typeof pricing.token !== 'string' || pricing.token.includes('PLACEHOLDER')) return { error: 'prices are not configured' };
-  if (!BASE_UNITS.test(p.base ?? '') || !BASE_UNITS.test(p.per_waypoint ?? '')) return { error: 'prices are not configured' };
   const params = 'schema' in order ? order.params : order;
+  if (p.per_second !== undefined) {
+    if (!BASE_UNITS.test(p.base ?? '') || !BASE_UNITS.test(p.per_second ?? '')) return { error: 'prices are not configured' };
+    const secs = params?.duration_s;
+    if (!Number.isSafeInteger(secs) || secs < 1) return { error: 'params.duration_s: a whole number of seconds' };
+    return { amount: (BigInt(p.base) + BigInt(p.per_second) * BigInt(secs)).toString() };
+  }
+  if (!BASE_UNITS.test(p.base ?? '') || !BASE_UNITS.test(p.per_waypoint ?? '')) return { error: 'prices are not configured' };
   const wps = Array.isArray(params?.waypoints) ? params.waypoints.length : 0;
   const reps = /\brepetitions\b/.test(String(p.formula ?? '')) ? Number(params?.repetitions ?? 1) : 1;
   const amount = BigInt(p.base) + BigInt(p.per_waypoint) * BigInt(wps) * BigInt(Number.isSafeInteger(reps) ? reps : 1);

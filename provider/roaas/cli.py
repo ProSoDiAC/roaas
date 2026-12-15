@@ -29,7 +29,7 @@ from . import USER_AGENT
 from .core import approval as approvals
 from .core import console
 from .core.model import Cancelled, Deal, NotReady
-from .core.packaging import build_delivery
+from .core.packaging import build_delivery, telemetry_file_of
 from .core.tasks import TaskError, parse_task
 from .core.verify import verify_delivery
 from .robots import DEFAULT_ROBOT, get_adapter
@@ -121,7 +121,8 @@ def cmd_run(a):
     print(f"\n[deliver] {z}")
     if a.crow_delivery:
         doc, ct = build_delivery(ep.path, telemetry_url=a.telemetry_url or f"file:{ep.path.name}.telemetry.enc",
-                                 available_until=(dt.date.today() + dt.timedelta(days=30)).isoformat())
+                                 available_until=(dt.date.today() + dt.timedelta(days=30)).isoformat(),
+                                 telemetry_file=telemetry_file_of(adapter))
         (Path(a.deliveries) / f"{ep.path.name}.roaas-episode.json").write_bytes(doc)
         (Path(a.deliveries) / f"{ep.path.name}.telemetry.enc").write_bytes(ct)
         print(f"[deliver] {ep.path.name}.roaas-episode.json ({len(doc) / 1024:.0f} KB) + encrypted telemetry")
@@ -142,10 +143,14 @@ def cmd_verify_delivery(a):
 
 def default_pricing(adapter) -> dict:
     """Placeholder prices for a device's task types. The job API prices `base + per_waypoint x waypoints`, times the
-    order's `repetitions` when the formula names them (cloud/src/order.ts)."""
+    order's `repetitions` when the formula names them, or `base + per_second x duration_s` (cloud/src/order.ts); an
+    adapter with `price_formula(task_type)` says which."""
+    def entry(name):
+        if hasattr(adapter, "price_formula"):
+            return adapter.price_formula(name)
+        return {"formula": "base + per_waypoint x waypoints", "base": "PLACEHOLDER", "per_waypoint": "PLACEHOLDER"}
     return {"token": "PLACEHOLDER: Crow Test USDC token address on Sepolia", "deliver_within_sec": 259200,
-            **{name: {"formula": "base + per_waypoint x waypoints", "base": "PLACEHOLDER", "per_waypoint": "PLACEHOLDER"}
-               for name in adapter.task_types()}}
+            **{name: entry(name) for name in adapter.task_types()}}
 
 
 def cmd_offers(a):

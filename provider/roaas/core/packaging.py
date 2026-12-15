@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import json
+import re
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -41,10 +42,21 @@ def pem_from_spki_b64(spki_b64: str) -> bytes:
     return key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
 
 
-def build_delivery(episode_dir: Path, *, telemetry_url: str, available_until: Optional[str] = None
-                   ) -> Tuple[bytes, bytes]:
+DEFAULT_TELEMETRY_FILE = "telemetry.csv.gz"            # the DOBOT CR3A's; another device names its own (adapter)
+TELEMETRY_FILE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+
+
+def telemetry_file_of(adapter) -> str:
+    return getattr(adapter, "telemetry_file", DEFAULT_TELEMETRY_FILE)
+
+
+def build_delivery(episode_dir: Path, *, telemetry_url: str, available_until: Optional[str] = None,
+                   telemetry_file: str = DEFAULT_TELEMETRY_FILE) -> Tuple[bytes, bytes]:
     """Returns (delivery_json_bytes, encrypted_full_telemetry). Upload the second to `telemetry_url`.
-    `available_until` (ISO date) is our promise to keep the full telemetry; default: today + RETENTION_DAYS."""
+    `available_until` (ISO date) is our promise to keep the full telemetry; default: today + RETENTION_DAYS.
+    `telemetry_file`: the episode's full telemetry, as the device names it (its SHA-256 is in the manifest)."""
+    if not TELEMETRY_FILE_RE.match(telemetry_file):
+        raise ValueError(f"telemetry file name not allowed: {telemetry_file!r}")
     if not available_until:
         available_until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=RETENTION_DAYS)).strftime("%Y-%m-%d")
     ep = Path(episode_dir)
@@ -52,7 +64,7 @@ def build_delivery(episode_dir: Path, *, telemetry_url: str, available_until: Op
     manifest = json.loads(manifest_bytes)
     if manifest.get("status") != "completed":
         raise ValueError(f"episode status is {manifest.get('status')}: an aborted run is never delivered")
-    telemetry = (ep / "telemetry.csv.gz").read_bytes()
+    telemetry = (ep / telemetry_file).read_bytes()
     ciphertext, key = crypto.encrypt(telemetry)
     doc = {
         "format": FORMAT,
@@ -67,7 +79,7 @@ def build_delivery(episode_dir: Path, *, telemetry_url: str, available_until: Op
             "key": crypto.b64(key),
             "ciphertext_sha256": sha256_hex(ciphertext),
             "bytes": len(ciphertext),
-            "plaintext": "telemetry.csv.gz",
+            "plaintext": telemetry_file,
             "available_until": available_until,
         },
     }
@@ -86,5 +98,8 @@ def reconstruct_episode_dir(doc: dict, telemetry_gz: bytes, dest: Path) -> Path:
     (dest / "manifest.sig").write_text(doc["manifest_sig"])
     (dest / "pubkey.pem").write_bytes(pem_from_spki_b64(doc["pubkey_spki_b64"]))
     (dest / "order.json").write_bytes(doc["order_text"].encode("utf-8"))
-    (dest / "telemetry.csv.gz").write_bytes(telemetry_gz)
+    name = doc["full_telemetry"]["plaintext"]
+    if not TELEMETRY_FILE_RE.match(name) or name in ("manifest.json", "manifest.sig", "pubkey.pem", "order.json"):
+        raise ValueError(f"telemetry file name not allowed: {name!r}")
+    (dest / name).write_bytes(telemetry_gz)
     return dest

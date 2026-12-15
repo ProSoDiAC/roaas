@@ -30,7 +30,7 @@ from .. import USER_AGENT, __version__
 from ..core import policy as policies
 from ..core.approval import Automatic, EmailApproved, OnHold, OnSiteJobConsole, is_local_host
 from ..core.model import Cancelled, Deal, Declined, NotReady
-from ..core.packaging import build_delivery
+from ..core.packaging import build_delivery, telemetry_file_of
 from ..core.tasks import TaskError, parse_task
 from ..robots import DEFAULT_ROBOT, get_adapter
 from ..settlement import crow_checks
@@ -346,7 +346,8 @@ class LabAgent:
         if bad:
             return self.event(jid, "failed", "episode not valid: " + "; ".join(bad[:5]))
         try:
-            doc, ciphertext = build_delivery(ep.path, telemetry_url=job["telemetry_url"])
+            doc, ciphertext = build_delivery(ep.path, telemetry_url=job["telemetry_url"],
+                                            telemetry_file=telemetry_file_of(self.adapter))
         except Exception as e:  # noqa: BLE001
             return self.event(jid, "failed", f"packaging failed: {e}")
         # The deal's own checks, here, before anything is uploaded: a delivery Crow would refuse stays in the lab.

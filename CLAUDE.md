@@ -20,12 +20,14 @@ against deterministic checks; the payment is released only if they pass.
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
 - **Devices (D41):** the service knows a device only through its adapter (`provider/roaas/robots/base.py`); each
-  device has `docs/devices/<id>/` and `scripts/devices/<id>/`. The CR3A is the only one built; a **ModalAI
-  Starling 2** drone is next, a plan only (`docs/devices/modalai_starling_2/README.md`: the map of a space, in two phases
-  approved by the pilot), and needs its pilot for every flight
-  (`unattended = False`: on-site approval only). `tests/test_devices.py` keeps device code out of the service.
+  device has `docs/devices/<id>/` and `scripts/devices/<id>/`. The CR3A is in production. The **ModalAI Starling 2**
+  drone has its first task built, `sensor_capture` (D42: motors off, `voxl-logger` over SSH, signed; proven with a fake
+  drone on the local Worker and Crow's simulator; not deployed), and a flight task as a plan
+  (`docs/devices/modalai_starling_2/README.md`). It takes on-site approval only (`unattended = False`). One Worker per
+  device by `ROBOT_ID` (`cloud/src/devices.ts`; the drone's Crow files in `crow/devices/modalai_starling_2/`).
+  `tests/test_devices.py` keeps device code out of the service.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D41);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D42);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-09)
@@ -83,8 +85,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
    steps).
 5. **Before a run with nobody at the arm:** D27's list.
 6. **Agent:**
-   - the drone (D41): the answers to `docs/devices/modalai_starling_2/README.md`'s questions first, then PX4's simulator,
-     the adapter, and the Worker taking its offers and prices from the device's own folder;
+   - the drone (D42): the user's prices and the drone's lab PC (its key, its SSH key on the drone); a first capture on
+     the real drone from `roaas run` (the user's yes); then its staging pair, then production; the flight task later;
    - refine `RECORDING_OVERHEAD_S` (15 s, interim, D26) from the pilot's telemetry once the user copies it;
    - phase 7 docs.
 7. **January 2027:** notifications other than email for what needs the operator.

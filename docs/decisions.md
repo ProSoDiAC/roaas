@@ -798,4 +798,32 @@ VOXL 2 with PX4), whose first task is the map of a space.
   never motion). The space, the pilot, the safety office, the drone's exact setup, the lab PC and what makes the map
   worth buying come first. No code drives it.
 
+**D42. The drone's first task is `sensor_capture`, on the ground with the motors off.** The user, 2026-12-15: the map
+need not be good (the lab's windows cannot be covered, and the drone has no depth sensor); what matters is the
+interface with Crow, a flight being only one example of a purchasable performance. So the first task sold for the
+ModalAI Starling 2 records its sensors, and a flight task comes later on the same base.
+
+- **The order:** `duration_s` (10 to 60) and `motion` (`still`: on its pad; `handheld`: the operator carries it slowly
+  round the lab, propellers off). Nothing in the task talks to PX4, arms or turns a motor. On-site approval only (D41).
+- **How:** the lab agent reaches the drone over SSH with a key: a read-only probe every 10 s (services, logger idle,
+  free space, battery, VIO, read with `voxl-inspect-*` under `timeout`), then `voxl-logger` for the order's time
+  (colour camera 1 fps, tracking camera 0.5 fps, IMU, VIO, pose), the log copied back with `tar` over SSH (Windows has
+  no rsync), packed byte-reproducibly as `telemetry.tar.gz` with a closed list of calibration files (network and modem
+  settings never travel), and signed (`starling-capture/1`). Ctrl+C stops the logger.
+- **What Crow checks** (fixed bounds in the terms): every channel with enough samples for the shortest capture, VIO OK
+  for at least 900 per mille, a plausible duration, the preview (the VIO path at 30 Hz, integers) inside the published
+  space. What depends on the order (the duration, still or handheld) the lab checks and signs in `summary.all_ok`; the
+  thresholds it used are signed too, so a buyer recomputes the same summary from the archive.
+- **Sizes:** at most 60 s, about 1 MB/s at worst, so the archive stays under 80 MB; the job API takes 100 MB, and now
+  serves a stored file one chunk at a time (a Durable Object would not hold tens of MB twice in its 128 MB).
+- **Prices by the second:** `base + per_second x duration_s` (the job API knows both formulas): 50 tUSDC + 2 per
+  second (the user, 2026-12-15), so 30 s = 110 and 60 s = 170.
+- **The lab PC:** the mini PC beside the CR3A (the user, 2026-12-15), with a second agent, its own token and key.
+- **Names:** job API `roaas-starling`, seller Worker `roaas-seller-starling`.
+- **One Worker per device, by `ROBOT_ID`:** the Worker bundles each device's catalogue and prices; the CR3A's stay in
+  `crow/`, the drone's in `crow/devices/modalai_starling_2/`. Its terms and seller configuration wait for the drone's
+  lab PC and signing key.
+- **The service learned two optional adapter attributes** (`telemetry_file`, `max_telemetry_bytes`) and
+  `price_formula`; their defaults are the CR3A's, and its Crow files (production and staging) rebuild byte for byte.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

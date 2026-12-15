@@ -1,13 +1,72 @@
-# ModalAI Starling 2: plan, starting from the map of a space (not built)
+# ModalAI Starling 2: `sensor_capture` (built), then a flight task (plan)
 
-The second device: the lab's **ModalAI Starling 2**, a development drone for indoor flight. Its computer, VOXL 2, runs
-Linux and the PX4 autopilot; it flies without GPS on visual-inertial odometry (VIO: position from the tracking
-cameras and the IMU), and has a time-of-flight depth sensor (ToF). This note plans its first task, **the map of a
-space**, on the service's device interface (`provider/roaas/robots/base.py`, `docs/devices/README.md`).
+The second device: the lab's **ModalAI Starling 2 PX4 Developer Kit**, a development drone for indoor flight. Its
+computer, VOXL 2, runs Linux and the PX4 autopilot; it flies without GPS on visual-inertial odometry (VIO: position
+from the tracking camera and the IMU). It has **no depth sensor** (no ToF, no stereo pair). Figures from ModalAI's
+pages (2026-12-14): 285 g at take-off (182 g without battery), 230 mm diagonal, more than 35 minutes of flight, 2S
+18650 battery, RC over 915 MHz ELRS or 2.4 GHz Ghost, Wi-Fi through a USB adapter.
 
-**Nothing here is built, and no code may command the drone before the questions at the end are answered.** Figures
-from ModalAI's pages (2026-12-14): 285 g at take-off (182 g without battery), 230 mm diagonal, more than 35 minutes of
-flight, 2S 18650 battery, RC over 915 MHz ELRS or 2.4 GHz Ghost, Wi-Fi through a USB adapter.
+## Built: `sensor_capture` (D42)
+
+The first task sold, on the ground: **the motors stay off and nothing talks to PX4**. The drone records its sensors
+for the order's time, on its pad or carried by hand, and the lab signs what it recorded. Code:
+`provider/roaas/robots/modalai_starling_2/` (adapter, `link.py` SSH, `logdata.py` analysis, `capture.py`, `fake.py`);
+tests: `provider/tests/test_starling.py`; Crow files: `crow/devices/modalai_starling_2/`.
+
+**Order** (`params`):
+
+| Field | Meaning | Limits (published) |
+| --- | --- | --- |
+| `duration_s` | Seconds of recording | 10 to 60 |
+| `motion` | `still`: on its pad; `handheld`: the operator carries it slowly round the lab at chest height, propellers off | One of the two |
+
+**Recorded** (`voxl-logger`, flags read from `voxl-logger -h` on the drone): `hires_small_color` (colour, 1024×768
+JPEG, 1 fps), `tracking` (greyscale 1280×800 lossless PNG, 0.5 fps: the VIO camera), `imu_apps` (about 1 kHz),
+`qvio` (VIO, 30 Hz), `vvhub_body_wrt_local` (pose, 30 Hz). At most about 1 MB/s, so 60 s stay under 80 MB.
+
+**A run, step by step:**
+
+1. **Probe** (every 10 s, read-only, one SSH call of about 3 s): the camera, IMU, VIO and vision-hub services active,
+   no `voxl-logger` running, at least 2 GB free in `/data`, battery at least 25 % (`voxl-inspect-battery`), VIO OKAY
+   (`voxl-inspect-qvio`; FAILED usually means the lens caps are on).
+2. **On-site approval** (`unattended = False`): the plan text asks for propellers off, lens caps off, the room lit and
+   nobody in the cameras' view.
+3. **Capture:** `voxl-logger -t <duration_s> -d /data/roaas/<order>_<time> ...` over SSH. Ctrl+C in the agent window
+   stops it (SIGINT); nothing moves either way.
+4. **Copy back** with `tar` over SSH (no rsync or scp needed on a Windows lab PC), into the episode folder.
+5. **Analyse and sign** (`starling-capture/1`): per channel the samples, gaps (an interval over about 6 nominal
+   periods), dropped data and, for cameras, one image per row; VIO: share of OK samples, median features, path length,
+   largest distance from the start. The lab's checks: every channel present, the full duration, enough samples (80 %
+   of nominal), counts as the logger reports them, images matching rows, no dropped data, no gap, VIO OK at least
+   900 ‰, and the motion: `still` moves less than 150 mm, `handheld` covers at least 2 m. The thresholds used are
+   signed too.
+6. **Pack** `telemetry.tar.gz` byte-reproducibly: `info.json`, the five channels, and only the calibration files
+   (`extrinsics.conf`, `vio_cams.conf`, `voxl-camera-server.conf`, the OpenCV intrinsics). Network and modem settings
+   stay in the lab.
+
+**Crow's checks** (the service's eight, plus): `channels` (each channel with enough samples for a 10 s capture),
+`vio-ok` (at least 900 ‰), `duration` (9 to 65 s), `preview-bounds` (the VIO path, 30 Hz integer series `t_ms`,
+`x_mm`, `y_mm`, `z_mm`, `yaw_mdeg`, `features`, `vio_ok`, inside ±15 m, ±15 m, ±5 m). A buyer with the full telemetry
+recomputes the stats, the summary and the preview from the archive and finds them equal to the signed ones.
+
+**Price:** `base + per_second × duration_s` = 50 tUSDC + 2 per second (30 s = 110, 60 s = 170).
+
+**Proven so far (2026-12-15):** the probe and the logger's flags on the real drone (read-only); the analysis on
+the real `log0001` (90 s by hand: all channels, no gap, VIO OK throughout, 23 m path); with the fake drone: signed
+captures, their deliveries against Crow's own check code, a full job through the Worker with
+`ROBOT_ID=modalai_starling_2` (price by the second, the archive served in chunks), and a full deal on Crow's simulator
+(`scripts/crow_sim_rehearsal.py ... --robot modalai_starling_2`), Released. **Not yet:** a capture on the real drone
+from the agent, the drone's lab PC and its signing key, its job API and seller Worker (staging first), prices.
+
+**Lab PC setup** (when chosen): an SSH key of its own on the drone (`authorized_keys`), the drone's host key in the
+lab PC's `known_hosts` (`ssh root@<drone>` once by hand; the agent refuses unknown hosts), then
+`roaas agent --robot modalai_starling_2 --robot-info <file> --host <drone IP> --live --connection ssh_key=<path>`.
+Change the drone's default root password first.
+
+## Later: a flight task (plan, not built)
+
+The rest of this note is the plan of the first flight task, written on 2026-12-14 before the drone's sensors were
+read; it assumed a ToF sensor the drone does not have. It stays the plan for a flight on the same base.
 
 **The lab's drone as it is (read on 2026-12-14, `voxl-version`):** VOXL 2 (M0054), system image 1.8.06 on Ubuntu
 18.04, VOXL SDK (`voxl-suite`) 1.6.0, **PX4 1.14**, camera configuration C20 (to identify). Installed and useful here:
@@ -35,7 +94,7 @@ only go through a space the lab has checked empty. To decide (question 7).
   delivery, prices, emails, operator commands. The drone gets its own job API, seller Worker, card, Crow files, lab
   token and signing key (one job API per device).
 
-## The task: `explore_map`
+## The flight task: `explore_map`
 
 The buyer orders the map of the lab's flight space, made by the drone during one flight. The path is not in the order:
 the drone's sensors decide it, in two phases, and the pilot approves the second one.

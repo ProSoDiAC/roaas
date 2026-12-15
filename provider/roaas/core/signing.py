@@ -22,3 +22,8 @@ def fingerprint(public_key) -> str:
 
 def spki_der(public_key) -> bytes:
     return _kit.spki_der(public_key)
+
+
+def public_pem(public_key) -> bytes:
+    """The key as a PEM SubjectPublicKeyInfo (pubkey.pem in every episode)."""
+    return public_key.public_bytes(_kit.serialization.Encoding.PEM, _kit.serialization.PublicFormat.SubjectPublicKeyInfo)

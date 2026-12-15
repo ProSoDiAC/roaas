@@ -6,7 +6,7 @@ import type { Env } from './index';
 import { checkScope, priceFor, sha256Hex, taskTypes, type Pricing } from './order';
 import * as P from './proposals';
 import * as I from './inbox';
-import pricingFile from '../../crow/pricing.json';
+import { deviceFiles } from './devices';
 
 const ACTIVE = ['started', 'claimed', 'awaiting_approval', 'running', 'failed'];
 // Sent again to an agent that (re)connects: only jobs that never reached the robot. A 'running' job the agent is not
@@ -106,6 +106,23 @@ export class Lab extends DurableObject<Env> {
     }
     this.ctx.waitUntil(this.scheduleCleanup());
   }
+  /** A stored file as a stream, one chunk at a time: the encrypted telemetry of a capture may be tens of MB, more
+   *  than a Durable Object holds in memory twice (128 MB). */
+  private streamFile(name: string): { stream: ReadableStream<Uint8Array>; bytes: number } | null {
+    const row = this.sql.exec('SELECT COUNT(*) AS n, SUM(LENGTH(data)) AS b FROM files WHERE name = ?', name).one();
+    const n = Number(row.n);
+    if (!n) return null;
+    let idx = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull: (ctl) => {
+        const rows = this.sql.exec('SELECT data FROM files WHERE name = ? AND idx = ?', name, idx++).toArray();
+        if (!rows.length) { ctl.close(); return; }
+        ctl.enqueue(new Uint8Array(rows[0]!.data as ArrayBuffer));
+        if (idx >= n) ctl.close();
+      },
+    });
+    return { stream, bytes: Number(row.b) };
+  }
   private getFile(name: string): Uint8Array | null {
     const rows = this.sql.exec('SELECT data FROM files WHERE name = ? ORDER BY idx', name).toArray();
     if (!rows.length) return null;
@@ -148,7 +165,7 @@ export class Lab extends DurableObject<Env> {
   private agent(): WebSocket | undefined {
     return this.ctx.getWebSockets('agent').filter((ws) => ws.readyState === WebSocket.READY_STATE_OPEN).pop();
   }
-  private pricing(): Pricing { return this.env.PRICING_JSON ? JSON.parse(this.env.PRICING_JSON) : (pricingFile as Pricing); }
+  private pricing(): Pricing { return this.env.PRICING_JSON ? JSON.parse(this.env.PRICING_JSON) : deviceFiles(this.env.ROBOT_ID).pricing; }
   private job(id: string): Json | undefined { return this.sql.exec('SELECT * FROM jobs WHERE id = ?', id).toArray()[0] as Json | undefined; }
   private setState(id: string, state: string, detail = '') {
     const now = Date.now();
@@ -296,8 +313,9 @@ export class Lab extends DurableObject<Env> {
     if (p === '/lab/ws') return this.acceptAgent(req, url.origin);
     let f = p.match(/^\/file\/t\/(job-[0-9a-f]{24})\.enc$/);
     if (f) {
-      const data = this.getFile(`t/${f[1]}.enc`);
-      return data ? new Response(data, { headers: { 'content-type': 'application/octet-stream' } }) : json({ error: 'not found' }, 404);
+      const file = this.streamFile(`t/${f[1]}.enc`);
+      return file ? new Response(file.stream, { headers: { 'content-type': 'application/octet-stream', 'content-length': String(file.bytes) } })
+        : json({ error: 'not found' }, 404);
     }
     m = p.match(/^\/lab\/jobs\/([A-Za-z0-9-]{1,80})\/(telemetry|episode)$/);
     if (m && req.method === 'PUT') return m[2] === 'telemetry' ? this.putTelemetry(m[1]!, req) : this.putEpisode(m[1]!, req, url.origin);

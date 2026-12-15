@@ -36,6 +36,10 @@ class RobotAdapter(Protocol):
     max_preview_samples: int
     max_preview_step_ms: int
     telemetry_note: str              # e.g. "125 Hz": how the full telemetry is described to buyers
+    # Optional, with the DOBOT CR3A's values as defaults: the full telemetry's file in the episode folder (encrypted
+    # and linked from the delivery, its SHA-256 in the manifest's `files`), and its largest size in the deal's terms.
+    # telemetry_file: str = "telemetry.csv.gz"
+    # max_telemetry_bytes: int = 200_000_000   (the job API takes at most 100 MB: a new device stays under it)
 
     # how fast an order asks the device to go, as a percentage of the device's own maximum; the lab's limit for runs
     # with nobody at the device (approval by email or automatic) is a percentage too
@@ -73,6 +77,10 @@ class RobotAdapter(Protocol):
         """JSON Schema of the order's `params` for this task type (published in the catalogue)."""
 
     def example_order(self, task_type: str) -> dict: ...
+
+    # Optional: the placeholder price entry of a task type for `roaas offers build` (default: base + per_waypoint x
+    # waypoints). The job API also knows base + per_second x duration_s (cloud/src/order.ts).
+    # def price_formula(self, task_type: str) -> dict: ...
 
     def duration_note(self) -> str: ...
 

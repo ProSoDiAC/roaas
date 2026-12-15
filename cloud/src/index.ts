@@ -9,7 +9,7 @@
 //   anything else: the static site in public/
 import { Lab } from './lab';
 import { sameSecret } from './order';
-import offers from '../../crow/offers.json';
+import { deviceFiles } from './devices';
 
 export { Lab };
 
@@ -48,7 +48,7 @@ export default {
     const forward = (path: string) => lab().fetch(new Request(new URL(path, url.origin), req));
 
     if (p === '/api/status' && req.method === 'GET') return forward('/status');
-    if (p === '/api/offers' && req.method === 'GET') return Response.json(offers);
+    if (p === '/api/offers' && req.method === 'GET') return Response.json(deviceFiles(env.ROBOT_ID).offers);
     if (p === '/api/validate' && req.method === 'POST') return forward('/validate');
     if (/^\/api\/proposals\/[0-9a-f]{64}$/.test(p) && req.method === 'GET') return forward(p.slice(4));
     if (/^\/p\/[A-Za-z0-9_-]{43}$/.test(p) && (req.method === 'GET' || req.method === 'POST')) return forward('/proposal-link/' + p.slice(3));

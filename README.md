@@ -4,7 +4,7 @@ A small, robot-agnostic provider that sells recorded robot work through
 [Crow](https://crow.direct), an escrow service: the buyer's payment is locked, the delivery is checked
 against agreed criteria, and the payment is released only when the checks pass.
 
-The first device is a DOBOT CR3A arm; the second will be a ModalAI Starling 2 drone (a plan only). Each device
+The first device is a DOBOT CR3A arm; the second is a ModalAI Starling 2 drone (its first task, a sensor capture with the motors off, is built; not yet deployed). Each device
 plugs in as one adapter, without changing the service: see [`docs/devices/`](docs/devices/README.md).
 
 > **Status: testnet only.** Deals settle on Ethereum Sepolia in a test token with no value. No real funds,
@@ -48,7 +48,7 @@ plugs in as one adapter, without changing the service: see [`docs/devices/`](doc
 | `docs/devices/dobot_cr3a/` | Setting the controller's clock, the mini PC's network to the arm, the first real job's guide (superseded) |
 
 **The ModalAI Starling 2 drone:** [`docs/devices/modalai_starling_2/`](docs/devices/modalai_starling_2/README.md), the
-plan for its first task (the map of a space) and the questions to answer before any code.
+first task (`sensor_capture`, motors off) and the plan for a flight task.
 
 **The lab PC** (the Windows mini PC beside the arm):
 

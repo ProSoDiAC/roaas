@@ -11,6 +11,8 @@ from .base import RobotAdapter
 
 _FACTORIES = {
     "dobot_cr3a": lambda: __import__("roaas.robots.dobot_cr3a.adapter", fromlist=["DobotCR3A"]).DobotCR3A(),
+    "modalai_starling_2": lambda: __import__("roaas.robots.modalai_starling_2.adapter",
+                                             fromlist=["ModalAIStarling2"]).ModalAIStarling2(),
 }
 _CACHE: Dict[str, RobotAdapter] = {}
 

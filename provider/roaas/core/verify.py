@@ -68,7 +68,8 @@ def verify_delivery(delivery: bytes, *, expected_order: Optional[bytes] = None,
             plain = crypto.decrypt(telemetry_ciphertext, crypto.unb64(ft["key"]))
         except Exception as e:  # noqa: BLE001
             return res + [CheckResult("telemetry-decrypt", False, str(e))]
-        res.append(CheckResult("telemetry-signed-hash", sha256_hex(plain) == m["files"]["telemetry.csv.gz"]["sha256"]))
+        name = ft.get("plaintext", "")
+        res.append(CheckResult("telemetry-signed-hash", name in m.get("files", {}) and sha256_hex(plain) == m["files"][name]["sha256"]))
         with tempfile.TemporaryDirectory() as d:
             ep = reconstruct_episode_dir(doc, plain, Path(d) / "episode")
             res += [CheckResult("full:" + r.id, r.ok, r.detail)

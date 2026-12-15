@@ -26,7 +26,7 @@ import re
 from typing import Any, Dict, Optional
 
 from ..core.canonical import sha256_hex
-from ..core.packaging import CIPHER, FORMAT
+from ..core.packaging import CIPHER, FORMAT, telemetry_file_of
 from ..core.tasks import parse_task
 
 ORDER_SCOPE_RULES = {
@@ -77,6 +77,7 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
     if not re.fullmatch(r"[0-9a-f]{64}", fingerprint or ""):
         raise ValueError("fingerprint must be 64 lowercase hex characters (the lab key's SHA-256)")
     series = list(adapter.preview_series)
+    telemetry_file = telemetry_file_of(adapter)
     checks = [
         {"id": "format", "type": "json_schema", "required": True, "schema": {
             "type": "object", "additionalProperties": False,
@@ -97,8 +98,9 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
                                        "cipher": {"const": CIPHER},
                                        "key": {"type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$"},
                                        "ciphertext_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-                                       "bytes": {"type": "integer", "minimum": 29, "maximum": 200_000_000},
-                                       "plaintext": {"const": "telemetry.csv.gz"},
+                                       "bytes": {"type": "integer", "minimum": 29,
+                                                 "maximum": getattr(adapter, "max_telemetry_bytes", 200_000_000)},
+                                       "plaintext": {"const": telemetry_file},
                                        "available_until": {"type": "string", "maxLength": 40}}},
             }}},
         {"id": "order-text", "type": "json_schema", "required": True,
@@ -139,7 +141,7 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
         "key signed (manifest_text, ECDSA P-256, signature in manifest_sig, key in pubkey_spki_b64) and as the same "
         "object (manifest), which names this order, a completed run on the robot (not a simulator), "
         f"{adapter.deliverable_claims()} inside "
-        f"the lab's published envelope. The full {adapter.telemetry_note} telemetry (telemetry.csv.gz, its SHA-256 in the signed "
+        f"the lab's published envelope. The full {adapter.telemetry_note} telemetry ({telemetry_file}, its SHA-256 in the signed "
         "manifest) is linked from full_telemetry, encrypted; its key is in this document, so the buyer can read it "
         "once the deal is released. The signer key's fingerprint is given to the buyer separately.")
     if rehearsal:
