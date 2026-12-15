@@ -118,13 +118,17 @@ def write_log(log: Path, duration_s: int, motion: str, vio_ok_permille: int = 10
                     x, y, z, yaw = rnd.gauss(0, 0.002), rnd.gauss(0, 0.002), rnd.gauss(0, 0.002), 0.0
                 state = 2 if k * 1000 < n * vio_ok_permille else 1
                 if ch["kind"] == "vio":
-                    rows.append(f"{k},{t},{x:.4f},{y:.4f},{z:.4f},0.0,0.0,{yaw:.4f},0.0,0.0,0.0,0.0,0.0,0.0,-0.1,-0.2,9.8,"
-                                f"0.023,0.006,0.023,0.0,0.698,1.571,{rnd.randint(12, 25)},{rnd.randint(30, 90)},{state},0")
+                    tail = (f"0.0,0.0,{yaw:.4f},0.0,0.0,0.0,0.0,0.0,0.0,-0.1,-0.2,9.8,0.023,0.006,0.023,0.0,0.698,1.571,"
+                            f"{rnd.randint(12, 25)},{rnd.randint(30, 90)},{state},0")
+                    rows.append(f"{k},{t},{x:.4f},{y:.4f},{z:.4f},{tail}")
+                    if k == n // 3:                 # the real drone repeats a timestamp now and then (2026-12-15)
+                        rows.append(f"{k},{t},{x + 0.0001:.4f},{y:.4f},{z:.4f},{tail}")
                 else:
                     rows.append(f"{k},{t},{x:.3f},{y:.3f},{-z:.3f},0.0,0.0,{yaw:.3f},0.0,0.0,0.0,0.0,0.0,0.0,")
         header = {"cam": CAM_HEADER, "imu": IMU_HEADER, "vio": VIO_HEADER, "pose": POSE_HEADER}[ch["kind"]]
+        rows = [f"{k}," + r.split(",", 1)[1] for k, r in enumerate(rows)]
         (d / "data.csv").write_text(header + "\n" + "".join(r + "\n" for r in rows))
-        channels.append({"channel": i, "n_samples": n, "n_to_skip": ch["skip"], "dropped_data": False,
+        channels.append({"channel": i, "n_samples": len(rows), "n_to_skip": ch["skip"], "dropped_data": False,
                          "type_string": ch["kind"], "pipe_path": f"/run/mpa/{pipe}/"})
     (log / "etc" / "modalai").mkdir(parents=True)
     (log / "etc" / "modalai" / "extrinsics.conf").write_text('{"extrinsics": []}\n')

@@ -78,6 +78,14 @@ def _ts(rows) -> List[int]:
     return [int(r[TS]) for r in rows]
 
 
+def last_per_timestamp(rows) -> Tuple[List[Dict[str, str]], int]:
+    """VIO and pose rows with one row per timestamp: the last of a repeated one (the server published an update of
+    the same sample; seen on the real drone, 2026-12-15: one repeat in 450 rows, under 0.1 mm apart). Returns the
+    rows kept and how many were dropped. The archive keeps every row."""
+    kept = [r for r, nxt in zip(rows, rows[1:] + [None]) if nxt is None or nxt[TS] != r[TS]]
+    return kept, len(rows) - len(kept)
+
+
 def analyse(log: Path, params: dict, limits: dict) -> Tuple[dict, dict, dict]:
     """(stats, summary, preview) of one capture. `params`: the order's (duration_s, motion); `limits`: the lab's."""
     log = Path(log)
@@ -98,17 +106,21 @@ def analyse(log: Path, params: dict, limits: dict) -> Tuple[dict, dict, dict]:
             channels[pipe] = {"samples": 0}
             continue
         rows = read_channel(log, pipe)
+        n_rows = len(rows)
+        repeats = 0
+        if ch["kind"] in ("vio", "pose"):
+            rows, repeats = last_per_timestamp(rows)
         t = _ts(rows)
         steps = [b - a for a, b in zip(t, t[1:])]
         n_gaps = sum(1 for d in steps if d > ch["gap_ms"] * 1_000_000)
         increasing = all(d > 0 for d in steps)
-        entry = {"samples": len(rows), "logger_samples": int(meta.get("n_samples", -1)),
+        entry = {"samples": n_rows, "logger_samples": int(meta.get("n_samples", -1)), "repeated_timestamps": repeats,
                  "skip": int(meta.get("n_to_skip", 0)), "dropped_data": bool(meta.get("dropped_data", False)),
                  "gaps": n_gaps, "timestamps_increasing": increasing,
                  "median_period_us": int(statistics.median(steps) // 1000) if steps else 0}
         if ch["kind"] == "cam":
             files = sorted(p.name for p in (log / "run" / "mpa" / pipe).iterdir() if p.name != "data.csv")
-            expected = [f"{i:05d}{ch['image']}" for i in range(len(rows))]
+            expected = [f"{i:05d}{ch['image']}" for i in range(n_rows)]
             entry["images"] = len(files)
             entry["images_match_rows"] = files == expected
             frames_ok &= files == expected

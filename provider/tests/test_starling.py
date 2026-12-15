@@ -107,6 +107,8 @@ def test_a_capture_is_signed_and_verifies(made):
     assert m["program"]["thresholds"] == {"min_vio_ok_permille": 900, "still_max_displacement_mm": 150,
                                           "handheld_min_path_mm": 2000}
     assert m["stats"]["channels"]["imu_apps"]["samples"] > 15_000 and m["preview"]["samples"] == 600
+    assert m["stats"]["channels"]["qvio"]["repeated_timestamps"] == 1          # kept the update, not a gap
+    assert m["stats"]["channels"]["qvio"]["samples"] == 601
     names = tarfile.open(ep.path / "telemetry.tar.gz").getnames()
     assert "capture/info.json" in names and "capture/etc/modalai/extrinsics.conf" in names
     assert not any("modem" in n for n in names)                       # network settings never travel
