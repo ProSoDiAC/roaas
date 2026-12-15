@@ -825,5 +825,10 @@ ModalAI Starling 2 records its sensors, and a flight task comes later on the sam
   lab PC and signing key.
 - **The service learned two optional adapter attributes** (`telemetry_file`, `max_telemetry_bytes`) and
   `price_formula`; their defaults are the CR3A's, and its Crow files (production and staging) rebuild byte for byte.
+- **Staging first:** `roaas-starling-staging` + `roaas-seller-starling-staging` (`staging/starling/`, workflow
+  "Staging drone", secrets `STARLING_STAGING_*`), tested by `scripts/staging_e2e.py --robot modalai_starling_2` with the
+  fake drone. The seller Worker's scripts take the device and its tasks from the terms (the CR3A's configuration hash is
+  unchanged). On the mini PC the drone's agent has its own shortcuts and token (`-Robot modalai_starling_2` in
+  `scripts/windows/`), beside the CR3A's: `docs/devices/modalai_starling_2/minipc.md`.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.

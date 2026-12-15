@@ -1,0 +1,73 @@
+# The drone's lab PC: the CR3A's mini PC (D42)
+
+The ModalAI Starling 2's lab agent runs on the same Windows mini PC as the DOBOT CR3A's, as a **second agent**, with
+its own lab token, job API, signing key and episodes. Both reach their device on their own network: the CR3A over the
+Ethernet cable (192.168.5.x), the drone over the Wi-Fi the mini PC already uses (Stack4Things). The drone is reached
+only over SSH with this Windows user's key; the agent never talks to PX4 and never arms it.
+
+Everything below runs in PowerShell, as the Windows user that runs the agents, with the drone on and its propellers
+off. Replace `192.168.44.124` if the drone's address changed; better, ask the network's administrator to reserve it
+(the drone takes its address by DHCP, and runs no mDNS, so it has no name on the network).
+
+## 1. SSH from the mini PC to the drone
+
+```powershell
+# the SSH client and the drone (TcpTestSucceeded : True). No ssh? As administrator:
+#   Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
+Get-Command ssh
+Test-NetConnection 192.168.44.124 -Port 22
+
+# this PC's key: Enter twice (no passphrase: the agent starts by itself). In the user's .ssh folder, which only this
+# user can read (OpenSSH refuses a key that others can read)
+ssh-keygen -t ed25519 -f $HOME\.ssh\roaas_starling_ed25519 -C roaas-minipc-starling
+
+# the key on the drone: answer "yes" to the drone's host key (it is saved in known_hosts; the agent refuses unknown
+# hosts), then the root password
+$pub = (Get-Content $HOME\.ssh\roaas_starling_ed25519.pub -Raw).Trim()
+ssh root@192.168.44.124 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '$pub' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+
+# without a password now: prints m0054
+ssh -i $HOME\.ssh\roaas_starling_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes root@192.168.44.124 hostname
+
+# a new root password (ModalAI's default is public); keep it with the lab's other passwords
+ssh -t -i $HOME\.ssh\roaas_starling_ed25519 root@192.168.44.124 passwd
+```
+
+`adb shell` over USB-C still reaches the drone as root without a password: physical access is the fallback.
+
+## 2. The code, and the drone's status from the mini PC
+
+When no CR3A job is running:
+
+```powershell
+git -C C:\roaas pull
+cd C:\roaas\provider
+.\.venv\Scripts\python.exe -m roaas.cli probe --robot modalai_starling_2 --host 192.168.44.124 --connection "ssh_key=$HOME\.ssh\roaas_starling_ed25519"
+```
+
+It reads only: the camera, IMU, VIO and vision-hub services, whether `voxl-logger` runs, free space, battery and VIO. It
+ends with `"ready": true`; otherwise `reason` says why (VIO not OKAY: the lens caps are on, or the room is dark).
+
+## 3. The second agent (once the drone's job API exists)
+
+The drone's job API is `roaas-starling` (production) or `roaas-starling-staging`; its lab token comes from the
+administrator, as the CR3A's did.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\save-lab-token.ps1 -Robot modalai_starling_2
+powershell -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\install-autostart.ps1 -Robot modalai_starling_2
+```
+
+This adds "ROaaS drone agent" (Startup and Desktop) and "ROaaS drone ops" (Desktop); the CR3A's shortcuts and token
+stay as they are, and each agent refuses to start twice but not beside the other. The drone's agent:
+
+- signs with its own key, made on its first start in `C:\roaas\keys-starling` (software key: the mini PC has no
+  usable TPM). The fingerprint it prints goes into the drone's Crow terms (`roaas offers build --robot
+  modalai_starling_2 --fingerprint ...`);
+- writes `C:\roaas\starling_info.json` (the drone's description in every manifest) if it is missing;
+- keeps its episodes in `C:\roaas\episodes-starling`;
+- takes **on-site approval only**: a funded capture waits in its window for `ENABLE <code>`, typed by someone at the
+  drone after checking propellers off, lens caps off, the room lit and nobody in the cameras' view;
+- shows "not ready" while the drone is off or its battery is low, and then gets no quotes: nothing else to do.
+
+`C:\roaas\approval-mode.txt` is the CR3A's only; the drone ignores it.

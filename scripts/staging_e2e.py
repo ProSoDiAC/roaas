@@ -27,6 +27,12 @@ runs approved by email (75), a price anywhere from 80 % to 120 % of the list pri
 window (options.deliverWithinSec, as in Rafa's test). Only orders the lab's own validation accepts are drawn, as a
 buyer that asks /api/validate first would send.
 
+`--robot modalai_starling_2` (D42) runs the same deal with the fake Starling 2 through the drone's staging pair
+(roaas-starling-staging, roaas-seller-starling-staging; secrets in ~/dev/roaas/secrets/starling-staging.json): the
+order is a sensor_capture (30 s, carried by hand; `out-of-limits` asks for 90 s; `--order random` draws 10 to 60 s,
+still or by hand), proposed one tUSDC below the list price. The drone takes no approval by email (D41): its agent runs
+here as the simulator's, so `--approval simulator` is implied.
+
 Expected endings: `ok` is Released at the proposed price; `out-of-limits` (J1 = 25 deg), `decline` and `agent-off`
 get no offer. `agent-off` shows the gap of D33: a proposal that arrives while the agent is off gets no offer. With
 Crow's seller Worker at b2186768 or later (D36) it is asked again every 900 s, at most 5 times, then dropped; with
@@ -56,6 +62,7 @@ KIT = REPO / "kits" / "dobot_kit"
 sys.path.insert(0, str(REPO / "provider"))
 from roaas import USER_AGENT  # noqa: E402
 from roaas.core.tasks import encode_task, parse_task  # noqa: E402
+from roaas.robots import get_adapter  # noqa: E402
 from roaas.robots.dobot_cr3a.adapter import PUBLIC_LIMITS, DobotCR3A  # noqa: E402
 from roaas.settlement import crow_terms  # noqa: E402
 
@@ -67,6 +74,25 @@ CASES = ("ok", "out-of-limits", "decline", "agent-off")
 PRICING = json.loads((REPO / "crow" / "pricing.json").read_text())
 EMAIL_MAX_SPEED = 75          # the lab's limit for runs approved by email (D35)
 WINDOWS = (None, None, 4 * 86400, 7 * 86400)     # no option (the catalogue's 3 days), or a longer window
+DRONE = "modalai_starling_2"
+DRONE_API = "https://roaas-starling-staging.roaas-cloud.workers.dev"
+DRONE_SELLER = "https://roaas-seller-starling-staging.roaas-cloud.workers.dev"
+DRONE_PRICING = json.loads((REPO / "crow" / "devices" / DRONE / "pricing.json").read_text())
+
+
+def drone_order(rng, case, random_draw):
+    """A sensor_capture order, its list price and its description."""
+    p = DRONE_PRICING["sensor_capture"]
+    if random_draw:
+        duration, motion = rng.randint(10, 60), rng.choice(("still", "handheld"))
+    else:
+        duration, motion = (90 if case == "out-of-limits" else 30), "handheld"
+    now = datetime.now(timezone.utc)
+    order = encode_task(DRONE, "sensor_capture", f"staging-{now:%Y%m%dT%H%M%S}-{rng.randint(0, 9999):04d}",
+                        secrets.token_hex(16), {"duration_s": duration, "motion": motion},
+                        issued_at_utc=f"{now:%Y-%m-%dT%H:%M:%SZ}")
+    list_price = int(p["base"]) + int(p["per_second"]) * duration
+    return order, list_price, f"sensor_capture {duration} s {motion}, list {list_price / 1e6:g} tUSDC"
 
 
 def random_order(rng, task_type, max_recording_s):
@@ -169,17 +195,19 @@ def tail(path, seen, prefix):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--case", choices=CASES, default="ok")
+    ap.add_argument("--robot", choices=("dobot_cr3a", DRONE), default="dobot_cr3a",
+                    help="the device: the CR3A (default) or the Starling 2, each through its own staging pair")
     ap.add_argument("--by-hand", action="store_true", help="answer the request yourself on the /inbox page")
     ap.add_argument("--by-email", action="store_true", help="answer the request yourself from the email's link (D35)")
     ap.add_argument("--approval", choices=["email", "simulator"], default="email",
                     help="the agent's mode: email (D35, the lab PC's), or simulator (runs every job, as before D35)")
     ap.add_argument("--crow", default=str(Path.home() / "dev" / "crow"), help="Crow's repository, built")
-    ap.add_argument("--secrets", default=str(Path.home() / "dev" / "roaas" / "secrets" / "staging.json"))
+    ap.add_argument("--secrets", help="default ~/dev/roaas/secrets/staging.json (starling-staging.json for the drone)")
     ap.add_argument("--keys", default=str(Path.home() / "dev" / "roaas" / "secrets" / "staging" / "keys"),
                     help="the test signing key (staging/crow/template.json pins its fingerprint)")
     ap.add_argument("--work", help="work directory (default: a new temporary one)")
-    ap.add_argument("--price", default="199000000", help="proposed price, base units (199 tUSDC)")
-    ap.add_argument("--budget", default="205000000", help="the most the buyer pays, fee included")
+    ap.add_argument("--price", help="proposed price, base units (default 199 tUSDC; the drone: one below its list)")
+    ap.add_argument("--budget", help="the most the buyer pays, fee included (default: the price + 6 tUSDC)")
     ap.add_argument("--speed", type=int, default=30)
     ap.add_argument("--offer-wait", type=int, help="seconds the buyer waits for an offer (default 900 for ok, else 120)")
     ap.add_argument("--order", choices=("proven", "random"), default="proven",
@@ -191,6 +219,18 @@ def main():
     a = ap.parse_args()
     if a.order == "random" and a.case != "ok":
         sys.exit("[e2e] --order random is for --case ok")
+    global API, SELLER
+    drone = a.robot == DRONE
+    if drone:
+        API, SELLER = DRONE_API, DRONE_SELLER
+        if a.approval == "email" and "--approval" in sys.argv:
+            sys.exit("[e2e] the drone takes no approval by email (D41)")
+        a.approval = "simulator"
+    a.secrets = a.secrets or str(Path.home() / "dev" / "roaas" / "secrets" /
+                                 ("starling-staging.json" if drone else "staging.json"))
+    if not drone:
+        a.price = a.price or "199000000"
+        a.budget = a.budget or "205000000"
 
     sec = json.loads(Path(a.secrets).read_text())
     lab_token, approver = sec.get("STAGING_LAB_TOKEN", ""), sec.get("STAGING_INBOX_APPROVERS", "").split(",")[0]
@@ -225,7 +265,18 @@ def main():
     try:
         # 2. The fake robot and the agent (no --live: simulator only, no ENABLE).
         agent_log = work / "agent.log"
-        if a.case != "agent-off":
+        if a.case != "agent-off" and drone:         # the fake drone runs inside the agent (host 127.0.0.1)
+            (work / "drone_info.json").write_text(json.dumps({"model": "ModalAI Starling 2 (fake, staging)"}))
+            procs.append(subprocess.Popen(
+                [sys.executable, "-m", "roaas.cli", "agent", "--cloud", API, "--robot", DRONE,
+                 "--robot-info", str(work / "drone_info.json"), "--connection", "fake_sleep_s=5", "--keys-dir", a.keys,
+                 "--out", str(work / "episodes"), "--crow-operators", OPS],
+                cwd=work, stdin=subprocess.DEVNULL, stdout=open(agent_log, "w"), stderr=subprocess.STDOUT,
+                env={**env_py, "ROAAS_LAB_TOKEN": lab_token}))
+            if not wait_in(agent_log, "connected to", 30):
+                sys.exit(f"[e2e] the agent did not connect: see {agent_log}")
+            mark("agent connected", "fake drone on this machine")
+        elif a.case != "agent-off":
             dash, feed = free_port(), free_port()
             procs.append(subprocess.Popen([sys.executable, "fake_dobot.py", "--dashboard-port", str(dash),
                                            "--feedback-port", str(feed)], cwd=KIT, stdin=subprocess.DEVNULL,
@@ -244,7 +295,20 @@ def main():
 
         # 3. The order and its scope.
         options = None
-        if a.order == "random":
+        if drone:
+            import random
+            seed = a.seed if a.seed is not None else secrets.randbits(32)
+            rng = random.Random(seed)
+            order, list_price, what = drone_order(rng, a.case, a.order == "random")
+            if a.order == "random":
+                a.price = a.price or str(int(round(list_price * rng.uniform(0.8, 1.2), -4)))
+            a.price = a.price or str(list_price - 1_000_000)
+            a.budget = a.budget or str(int(a.price) + 6_000_000)
+            (work / "order.json").write_bytes(order)
+            scope = crow_terms.scope_for_order(order)
+            (work / "order.scope.json").write_text(json.dumps(scope))
+            mark("order written", f"{what}; proposes {int(a.price) / 1e6:g} tUSDC, sha {scope['orderSha256'][:12]}")
+        elif a.order == "random":
             import random
             seed = a.seed if a.seed is not None else secrets.randbits(32)
             rng = random.Random(seed)

@@ -11,7 +11,7 @@ on:
         description: "Which staging Worker"
         required: true
         type: choice
-        options: [roaas-seller-staging, roaas-staging]
+        options: [roaas-seller-staging, roaas-staging, roaas-seller-starling-staging, roaas-starling-staging]
       minutes:
         description: "How long to listen (1-15)"
         required: true

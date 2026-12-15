@@ -5,8 +5,9 @@
 //   CROW_SRC=<Crow checkout, built> node scripts/seller-worker/prepare.mts <out dir>
 // Environment (public values): SELLER_HOST, SELLER_OWNER, SELLER_PAYOUT, CROW_OPERATORS, CLOUDFLARE_ACCOUNT_ID,
 // QUOTES_PER_DAY (default 20), WORKER_SHA256 (the Worker file's SHA-256 we pin), STRICT_PUBLIC_FETCH (default 1),
-// SELLER_CONFIG (default crow/seller.json; staging/crow/seller.json for staging, D34), SELLER_NAME (the card's name,
-// default roaas-cr3a), PATCH_INBOX_FETCH (see 1b), PATCH_INBOX_JOURNAL (see 1c).
+// SELLER_CONFIG (default crow/seller.json; staging/crow/seller.json for staging, D34; another device's files in
+// crow/devices/<id>/, D42), SELLER_NAME (the card's name, default roaas-cr3a), PATCH_INBOX_FETCH (see 1b),
+// PATCH_INBOX_JOURNAL (see 1c). The robot and its task types come from the configuration and its template.
 //
 // Our crow/seller.json (or SELLER_CONFIG) is the input; its template is the file it names, beside it. Crow's bundleFrom refuses quoteAuth and quoteRateLimit (it writes them itself:
 // QUOTE_CREDENTIALS, and a daily offer limit), so the copy it reads leaves them out, and adds the inbox block:
@@ -89,17 +90,24 @@ const configFile = join(repo, process.env.SELLER_CONFIG || 'crow/seller.json');
 const config = JSON.parse(readFileSync(configFile, 'utf8'));
 delete config.quoteAuth;
 delete config.quoteRateLimit;
+// The device and its task types, read from our own files (D41): the template's `order` check names the robot, the
+// configuration's scope rule lists the tasks (for the DOBOT CR3A: dobot_cr3a, joint_waypoints|repeatability).
+const templateDoc = JSON.parse(readFileSync(join(dirname(configFile), String(config.template)), 'utf8'));
+const orderCheck = (templateDoc.checks ?? []).find((c: { id?: string }) => c.id === 'order');
+const robot: string = orderCheck?.schema?.properties?.manifest?.properties?.task?.properties?.robot?.const ?? '';
+const tasks: string[] = (/^\^\((.+)\)\$$/.exec(String(config.scope?.task?.pattern ?? ''))?.[1] ?? '').split('|').filter(Boolean);
+if (!/^[a-z][a-z0-9_]{0,31}$/.test(robot) || !tasks.length) throw new Error(`no robot or task types in ${configFile}`);
 config.inbox = {
   approve: 'manual',                                           // every proposal waits for the operator (D30's rule)
   approveAuth: { kind: 'bearer', env: 'INBOX_APPROVERS' },
-  offers: [{ id: 'dobot_cr3a.joint_waypoints' }, { id: 'dobot_cr3a.repeatability' }],
+  offers: tasks.map((t) => ({ id: `${robot}.${t}` })),
 };
 writeFileSync(join(src, 'seller.json'), `${JSON.stringify(config, null, 2)}\n`);
 copyFileSync(join(dirname(configFile), String(config.template)), join(src, String(config.template)));
 
 // 3. Crow's own bundle, address rules and Wrangler configuration.
 const made = S.bundleFrom(join(src, 'seller.json'), {
-  name: process.env.SELLER_NAME || 'roaas-cr3a', offerId: 'dobot_cr3a', owner: need('SELLER_OWNER').toLowerCase(), payout: need('SELLER_PAYOUT').toLowerCase(),
+  name: process.env.SELLER_NAME || 'roaas-cr3a', offerId: robot, owner: need('SELLER_OWNER').toLowerCase(), payout: need('SELLER_PAYOUT').toLowerCase(),
   access: 'credential', quotesPerDay: Number(process.env.QUOTES_PER_DAY || 20),
 });
 const where = S.addressOf(need('SELLER_HOST'), false);

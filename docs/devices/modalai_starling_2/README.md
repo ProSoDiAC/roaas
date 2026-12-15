@@ -58,10 +58,10 @@ captures, their deliveries against Crow's own check code, a full job through the
 (`scripts/crow_sim_rehearsal.py ... --robot modalai_starling_2`), Released. **Not yet:** a capture on the real drone
 from the agent, the drone's lab PC and its signing key, its job API and seller Worker (staging first), prices.
 
-**Lab PC setup** (when chosen): an SSH key of its own on the drone (`authorized_keys`), the drone's host key in the
-lab PC's `known_hosts` (`ssh root@<drone>` once by hand; the agent refuses unknown hosts), then
-`roaas agent --robot modalai_starling_2 --robot-info <file> --host <drone IP> --live --connection ssh_key=<path>`.
-Change the drone's default root password first.
+**Lab PC:** the CR3A's mini PC, as a second agent: [`minipc.md`](minipc.md) (SSH key on the drone, the probe from the
+mini PC, the drone agent's token and shortcuts). **Staging:** `roaas-starling-staging` and
+`roaas-seller-starling-staging` (`staging/starling/`, `.github/workflows/staging-starling.yml`), tested with
+`scripts/staging_e2e.py --robot modalai_starling_2` and the fake drone; see `docs/setup/staging.md`.
 
 ## Later: a flight task (plan, not built)
 

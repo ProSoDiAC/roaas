@@ -89,3 +89,22 @@ day.
   ```
 - **The live log:** Actions → **Staging log** → Run workflow (Worker, minutes); start it, wait a minute, then run a
   test. It prints each request's outcome and the Worker's own log lines (public: staging only).
+
+## The drone's staging pair (D42)
+
+The ModalAI Starling 2 has its own pair, beside the CR3A's: the job API `roaas-starling-staging`
+(`staging/starling/wrangler.jsonc`, ROBOT_ID modalai_starling_2) and the seller Worker `roaas-seller-starling-staging`
+(rehearsal terms in `staging/starling/crow/`, pinned to the same staging test key). Deployed by
+`.github/workflows/staging-starling.yml` ("Staging drone", type DEPLOY DRONE STAGING; `make_key` the first time, then
+set the variable STARLING_STAGING_SELLER_PAYOUT to the printed address). Its credentials are the repository secrets
+STARLING_STAGING_ADAPTER_KEY, _LAB_TOKEN, _QUOTE_CREDENTIALS, _INBOX_APPROVERS, backed up in
+`~/dev/roaas/secrets/starling-staging.json` (the same key names as `staging.json`).
+
+```
+provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2            # ok: Released at list - 1 tUSDC
+provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2 --case out-of-limits   # 90 s: no offer
+provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2 --order random
+```
+
+The fake drone runs inside the agent on this computer; the drone takes no approval by email (D41), so its agent runs as
+the simulator's and the operator's step is only the request's approval through the job API, as for the CR3A.

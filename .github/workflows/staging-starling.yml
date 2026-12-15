@@ -1,0 +1,121 @@
+# Deploys the drone's staging pair (D34, D42): the job API `roaas-starling-staging` (staging/starling/wrangler.jsonc,
+# ROBOT_ID modalai_starling_2) and a Crow seller Worker `roaas-seller-starling-staging` with the rehearsal terms of
+# staging/starling/crow/ (simulator runs only, pinned to the staging test signing key).
+# `scripts/staging_e2e.py --robot modalai_starling_2` then runs a whole deal on Sepolia with the fake drone, from a test
+# computer. Production and the CR3A's staging are untouched: other Workers, other secrets, another selling key.
+#
+# Run by hand only: Actions -> "Staging drone" -> Run workflow, type DEPLOY DRONE STAGING.
+#   - make_key, the first time only: makes this staging selling key in memory if the Worker has none; its address is
+#     printed and becomes the payout address. Then set the repository variable STARLING_STAGING_SELLER_PAYOUT to it.
+#   - Run again after a change to cloud/, staging/starling/ or the Crow pins.
+#
+# Repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (as deploy.yml), and this staging's credentials,
+# never production values: STARLING_STAGING_ADAPTER_KEY, STARLING_STAGING_LAB_TOKEN,
+# STARLING_STAGING_QUOTE_CREDENTIALS, STARLING_STAGING_INBOX_APPROVERS. Repository variables: SELLER_OWNER (the same
+# owner address as production), STARLING_STAGING_SELLER_PAYOUT (after the first run).
+name: Staging drone
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY DRONE STAGING"
+        required: true
+        type: string
+      make_key:
+        description: "First run only: make the drone staging selling key if the Worker has none"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-starling
+  cancel-in-progress: false
+
+env:
+  STAGING_API: https://roaas-starling-staging.roaas-cloud.workers.dev
+  # Crow main of 2026-12-05 (T-672: asks again after a 503 or 429; T-666: a refusal's reason reaches the buyer). Its
+  # Worker file is built by Crow's `pnpm build` (T-680) and matches the one crow.direct serves. Ahead of production
+  # (seller-worker.yml, still 17ab3bcf): staging tries a Crow commit first (D36).
+  CROW_COMMIT: b2186768f8069cfd3154369acd0d21e64bf0dda9
+  WORKER_SHA256: 70021d52311b70485a5050d7f047d8d3aad5373d2e46644793e4ccdbd394e092
+  WRANGLER: wrangler@4.151.3
+  CROW_OPERATORS: https://api.crow.direct,https://api2.crow.direct
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  job-api:
+    if: github.repository == 'matteopiccadaci/roaas' && inputs.confirm == 'DEPLOY DRONE STAGING'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - name: Type-check the Worker
+        run: cd cloud && npm ci && npx tsc --noEmit -p .
+      - name: Deploy roaas-starling-staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: cd cloud && npx wrangler deploy --config ../staging/starling/wrangler.jsonc
+      - name: Its secrets, on standard input only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ADAPTER_KEY: ${{ secrets.STARLING_STAGING_ADAPTER_KEY }}
+          LAB_TOKEN: ${{ secrets.STARLING_STAGING_LAB_TOKEN }}
+          INBOX_APPROVERS: ${{ secrets.STARLING_STAGING_INBOX_APPROVERS }}
+        run: |
+          test -n "$ADAPTER_KEY" && test -n "$LAB_TOKEN" && test -n "$INBOX_APPROVERS" || { echo "a STARLING_STAGING_ secret is not set"; exit 1; }
+          # INBOX_APPROVER (D35): the first of the seller Worker's approval credentials
+          node -e 'process.stdout.write(JSON.stringify({ ADAPTER_KEY: process.env.ADAPTER_KEY, LAB_TOKEN: process.env.LAB_TOKEN,
+            INBOX_APPROVER: process.env.INBOX_APPROVERS.split(",")[0].trim() }))' \
+            | (cd cloud && npx wrangler secret bulk --config ../staging/starling/wrangler.jsonc)
+      - name: Check its status page
+        run: curl -fsS -A "roaas-deploy/1" "$STAGING_API/api/status"
+
+  seller:
+    needs: job-api
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+      - name: Crow at the pinned commit
+        uses: actions/checkout@v5
+        with:
+          repository: crow-direct/crow
+          ref: ${{ env.CROW_COMMIT }}
+          path: .crow-src
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.x"
+      - name: Build Crow (its examples import the built packages)
+        run: |
+          corepack enable
+          cd .crow-src && corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - name: Deploy roaas-seller-starling-staging (and, the first time, make its selling key)
+        env:
+          CROW_SRC: ${{ github.workspace }}/.crow-src
+          SELLER_HOST: roaas-seller-starling-staging.roaas-cloud.workers.dev
+          SELLER_NAME: roaas-starling-staging
+          SELLER_CONFIG: staging/starling/crow/seller.json
+          PATCH_INBOX_FETCH: "1"                             # Crow's inbox fetch on Cloudflare, until Crow's fix (Q15)
+          PATCH_INBOX_JOURNAL: "1"                           # WORKAROUND: the inbox journal kept across restarts, until Crow's fix (Q15, D37)
+          SELLER_OWNER: ${{ vars.SELLER_OWNER }}
+          SELLER_PAYOUT: ${{ vars.STARLING_STAGING_SELLER_PAYOUT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ROAAS_JOB_API_KEY: ${{ secrets.STARLING_STAGING_ADAPTER_KEY }}
+          QUOTE_CREDENTIALS: ${{ secrets.STARLING_STAGING_QUOTE_CREDENTIALS }}
+          INBOX_APPROVERS: ${{ secrets.STARLING_STAGING_INBOX_APPROVERS }}
+        run: node scripts/seller-worker/deploy.mts "$RUNNER_TEMP/seller" ${{ inputs.make_key && '--make-key' || '' }}
