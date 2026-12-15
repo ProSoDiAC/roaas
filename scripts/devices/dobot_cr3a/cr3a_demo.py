@@ -16,12 +16,12 @@ Safety:
 
 The robot must be in TCP mode (DobotStudio Pro), with DobotStudio Pro disconnected, and the ROaaS agent closed.
 
-Usage (on the lab PC through scripts/windows/demo.ps1, which adds --host and --live):
-  python scripts/cr3a_demo.py --host 192.168.5.1 --live                   # 30%, Enter before each cycle
-  python scripts/cr3a_demo.py --host 192.168.5.1 --live --speed 10        # slow rehearsal
-  python scripts/cr3a_demo.py --host 192.168.5.1 --live --loop --pause 5  # repeat until Ctrl+C
-  python scripts/cr3a_demo.py --host 192.168.5.1 --live --order C:\\dobot_kit\\order_all_joints_30.json
-  python scripts/cr3a_demo.py                                             # fake robot (kits/dobot_kit/fake_dobot.py)
+Usage (on the lab PC through scripts/devices/dobot_cr3a/demo.ps1, which adds --host and --live):
+  python scripts/devices/dobot_cr3a/cr3a_demo.py --host 192.168.5.1 --live                   # 30%, Enter before each cycle
+  python scripts/devices/dobot_cr3a/cr3a_demo.py --host 192.168.5.1 --live --speed 10        # slow rehearsal
+  python scripts/devices/dobot_cr3a/cr3a_demo.py --host 192.168.5.1 --live --loop --pause 5  # repeat until Ctrl+C
+  python scripts/devices/dobot_cr3a/cr3a_demo.py --host 192.168.5.1 --live --order C:\\dobot_kit\\order_all_joints_30.json
+  python scripts/devices/dobot_cr3a/cr3a_demo.py                                             # fake robot (kits/dobot_kit/fake_dobot.py)
 """
 import argparse
 import json
@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_LIMITS = HERE.parent / "provider" / "roaas" / "robots" / "dobot_cr3a" / "public_limits.json"
+DEFAULT_LIMITS = HERE.parents[2] / "provider" / "roaas" / "robots" / "dobot_cr3a" / "public_limits.json"
 DEMO_MAX_SPEED = 50
 DEFAULT_SPEED = 30
 MODE_DISABLED, MODE_IDLE, MODE_RUNNING, MODE_ERROR, MODE_PAUSED = 4, 5, 7, 9, 10

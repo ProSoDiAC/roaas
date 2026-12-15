@@ -1,11 +1,9 @@
-"""Task schema `roaas-task/1`, plus the v0.4.x CR3A order file accepted as is (backwards compatible).
+"""Task schema `roaas-task/1`, the same for every device, plus one legacy order format accepted as is.
 
-New format:
-  {"schema": "roaas-task/1", "robot": "dobot_cr3a", "task": "joint_waypoints",
+  {"schema": "roaas-task/1", "robot": "<device id>", "task": "<task type>",
    "order_id": "...", "nonce": "<hex>", "issued_at_utc": "...", "params": {...}, "notes": "..."}
 
-Legacy CR3A order (no "schema"): {"order_id", "nonce", "speed_factor", "waypoints", "issued_at_utc"?, "notes"?}
-is read as robot "dobot_cr3a", task "joint_waypoints", params {speed_factor, waypoints}.
+An order without "schema" is the DOBOT kit's v0.4.x order file: the registry reads it (roaas.robots.read_legacy_order).
 
 The order's exact bytes are kept in Task.raw: they are what the manifest hashes and what the buyer compares.
 This module checks only the generic fields; each robot adapter validates `params`.
@@ -18,13 +16,13 @@ import re
 from typing import List, Tuple
 
 from .model import Task
+from ..robots import read_legacy_order
 
 SCHEMA = "roaas-task/1"
 ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")          # same rule as the kit's orders.py
 NONCE_RE = re.compile(r"^[0-9a-fA-F]{12,128}$")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 TASK_KEYS = {"schema", "robot", "task", "order_id", "nonce", "issued_at_utc", "params", "notes"}
-LEGACY_KEYS = {"order_id", "nonce", "speed_factor", "waypoints", "issued_at_utc", "notes"}
 MAX_ORDER_BYTES = 16_384
 
 
@@ -59,12 +57,9 @@ def parse_task(raw: bytes) -> Tuple[Task, List[str]]:
     warnings: List[str] = []
     legacy = "schema" not in obj
     if legacy:
-        for k in ("order_id", "nonce", "speed_factor", "waypoints"):
-            if k not in obj:
-                errors.append(f"missing field '{k}'")
-        warnings += [f"unknown field '{k}' (ignored)" for k in sorted(set(obj) - LEGACY_KEYS)]
-        robot, task_type = "dobot_cr3a", "joint_waypoints"
-        params = {"speed_factor": obj.get("speed_factor"), "waypoints": obj.get("waypoints")}
+        robot, task_type, params, legacy_keys, missing = read_legacy_order(obj)
+        errors += [f"missing field '{k}'" for k in missing]
+        warnings += [f"unknown field '{k}' (ignored)" for k in sorted(set(obj) - legacy_keys)]
     else:
         if obj.get("schema") != SCHEMA:
             errors.append(f"schema must be '{SCHEMA}'")

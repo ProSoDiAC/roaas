@@ -124,7 +124,7 @@ Run `roaas ops close`, then Ctrl+C in window 1. With the agent stopped, Crow quo
 
 ## Automatic mode (D27, D28)
 
-Run-day guide for the first real job, step by step: `docs/setup/first-real-job.md`.
+Run-day guide for the first real job, step by step: `docs/devices/dobot_cr3a/first-real-job.md` (superseded).
 
 The rules for automatic runs are the robot's **signed policy**: buyers allowed, highest speed, runs a day,
 warning length. The administrator publishes it from their own computer, and the lab PC checks the signature with

@@ -85,7 +85,7 @@ def test_the_agent_turns_quick_edit_off_while_it_runs(stop, monkeypatch, tmp_pat
     monkeypatch.setattr(agent_mod, "LabAgent", Agent)
     monkeypatch.setattr(signers, "make_signer", lambda *a: None)
     monkeypatch.setattr(console, "_console", lambda _=None: c)
-    monkeypatch.setattr(cli, "halt_arm", lambda: True)    # the real one sets episode.ABORT for the whole process
+    monkeypatch.setattr(cli, "halt_robot", lambda *_: True)   # the real one sets episode.ABORT for the whole process
     monkeypatch.setenv("ROAAS_LAB_TOKEN", "x")
     info = tmp_path / "robot_info.json"
     info.write_text(json.dumps({}))

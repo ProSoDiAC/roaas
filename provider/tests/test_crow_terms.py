@@ -23,7 +23,7 @@ def test_template_shape_and_limits():
     assert 1 <= len(t["checks"]) <= 20 and all(c["required"] for c in t["checks"])
     assert len({c["id"] for c in t["checks"]}) == len(t["checks"])
     assert ct.floats_in(t) == []                                     # Crow ADR-0022: integers only
-    assert placeholders(t) <= set(ct.SCOPE_RULES)                    # only fields the scope gives
+    assert placeholders(t) <= set(ct.scope_rules(CR3A))                    # only fields the scope gives
     sig = next(c for c in t["checks"] if c["type"] == "signature_valid")
     assert sig["publicKey"]["spkiSha256"] == f"sha256:{FP}" and sig["message"]["jsonEquals"] == "/manifest"
     kinds = {c["type"] for c in t["checks"]}
@@ -45,19 +45,19 @@ def test_bad_fingerprint_refused():
 
 
 def test_adapter_config_guards_the_delivery_window():
-    cfg = ct.adapter_config("https://roaas.example.app")
+    cfg = ct.adapter_config(CR3A, "https://roaas.example.app")
     assert cfg["sellerApi"]["quote"] == "https://roaas.example.app/api/crow/quote"
-    assert cfg["timing"]["deliverWithinSec"] > 7200 and cfg["scope"] == ct.SCOPE_RULES
+    assert cfg["timing"]["deliverWithinSec"] > 7200 and cfg["scope"] == ct.scope_rules(CR3A)
     with pytest.raises(ValueError):
-        ct.adapter_config("https://x.app", timing={"deliverWithinSec": 7200})
+        ct.adapter_config(CR3A, "https://x.app", timing={"deliverWithinSec": 7200})
     # D27: quotes only for buyers with a credential, read by Crow's adapter from its own variable
     assert cfg["quoteAuth"] == {"kind": "bearer", "env": "ROAAS_QUOTE_CREDENTIALS"}
     assert cfg["quoteAuth"]["env"] != cfg["sellerApi"]["auth"]["env"]          # Crow refuses one variable named twice
-    assert "quoteAuth" not in ct.adapter_config("https://x.app", quote_auth=False)
+    assert "quoteAuth" not in ct.adapter_config(CR3A, "https://x.app", quote_auth=False)
 
 
 def test_buyers_may_propose_a_price_and_a_window():
-    opts = ct.adapter_config("https://x.app")["options"]
+    opts = ct.adapter_config(CR3A, "https://x.app")["options"]
     assert opts["offerPrice"] == {"type": "string", "pattern": "^[1-9][0-9]{0,30}$"}
     assert opts["deliverWithinSec"] == {"type": "integer", "min": 7201, "max": 1209600}
 

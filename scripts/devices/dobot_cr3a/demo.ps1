@@ -1,9 +1,9 @@
-# Exhibition demo on the real CR3A: moves the arm through a short show program (scripts/cr3a_demo.py).
+# Exhibition demo on the real CR3A: moves the arm through a short show program (scripts/devices/dobot_cr3a/cr3a_demo.py).
 # Nothing to do with Crow or the cloud: no lab token, no job, no recording. The operator types ENABLE once, at the arm.
 #
-#   powershell -NoExit -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\demo.ps1              # Enter before each cycle
-#   powershell -NoExit -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\demo.ps1 -Speed 10    # slow rehearsal
-#   powershell -NoExit -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\demo.ps1 -Loop -Pause 5
+#   powershell -NoExit -ExecutionPolicy Bypass -File C:\roaas\scripts\devices\dobot_cr3a\demo.ps1              # Enter before each cycle
+#   powershell -NoExit -ExecutionPolicy Bypass -File C:\roaas\scripts\devices\dobot_cr3a\demo.ps1 -Speed 10    # slow rehearsal
+#   powershell -NoExit -ExecutionPolicy Bypass -File C:\roaas\scripts\devices\dobot_cr3a\demo.ps1 -Loop -Pause 5
 #   ... demo.ps1 -Program proven                        # only the three waypoints already run on 2026-11-25
 #   ... demo.ps1 -Order C:\dobot_kit\order_all_joints_30.json
 #
@@ -20,7 +20,7 @@ param(
 )
 
 $Host.UI.RawUI.WindowTitle = 'CR3A demo - Ctrl+C stops the robot'
-$roaasRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)          # C:\roaas
+$roaasRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path    # C:\roaas
 
 # The agent started at logon (D31) must not talk to the controller at the same time.
 $running = Get-CimInstance Win32_Process | Where-Object {
@@ -38,7 +38,7 @@ $python = @((Join-Path $roaasRoot 'provider\.venv\Scripts\python.exe'), 'C:\dobo
     Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $python) { $python = 'python' }
 
-$demoArgs = @((Join-Path $roaasRoot 'scripts\cr3a_demo.py'), '--host', $RobotHost, '--live')
+$demoArgs = @((Join-Path $PSScriptRoot 'cr3a_demo.py'), '--host', $RobotHost, '--live')
 if ($Order) { $demoArgs += @('--order', $Order) } else { $demoArgs += @('--program', $Program) }
 if ($PSBoundParameters.ContainsKey('Speed') -or -not $Order) { $demoArgs += @('--speed', $Speed) }
 if ($Loop) { $demoArgs += @('--loop', '--pause', $Pause) }

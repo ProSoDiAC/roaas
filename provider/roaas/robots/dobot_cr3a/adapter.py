@@ -1,4 +1,4 @@
-"""DOBOT CR3A robot adapter (first robot of ROaaS).
+"""DOBOT CR3A robot adapter (the first device of ROaaS; the interface is roaas/robots/base.py).
 
 Task types
   joint_waypoints  params {speed_factor, waypoints[1..10]}            program: home, waypoints, home
@@ -58,6 +58,9 @@ class DobotCR3A:
     max_preview_samples = 10_000
     max_targets = 1 + (MAX_REPEAT_WAYPOINTS + 1) * MAX_REPETITIONS        # repeatability: home + (wps + home) x N
     max_samples = (MAX_RECORDING_S + 60) * 125
+    telemetry_note = "125 Hz"
+    speed_name = "speed_factor"
+    unattended = True               # approved by the safety office for runs with nobody at the arm (D2, D27)
 
     # ------------------------------------------------------------------ pure
     def task_types(self) -> Dict[str, str]:
@@ -146,6 +149,15 @@ class DobotCR3A:
             lines.append(f"    MovJ {label:<5} {p}")
         return "\n".join(lines)
 
+    def speed_percent(self, task: Task) -> int:
+        return int(task.params.get("speed_factor", 100))
+
+    def limits_for_unattended(self, limits: dict, max_percent: int) -> dict:
+        lim = dict(limits)
+        if "max_speed_factor" in lim:
+            lim["max_speed_factor"] = min(int(lim["max_speed_factor"]), max_percent)
+        return lim
+
     def params_schema(self, task_type: str, limits: Optional[dict] = None) -> dict:
         """JSON Schema (2020-12) of `params` for buyers; the lab validates with the kit's own rules."""
         lim = limits or PUBLIC_LIMITS
@@ -185,6 +197,32 @@ class DobotCR3A:
         b["t_ms"] = [0, (MAX_RECORDING_S + 60) * 1000]
         return b
 
+    def crow_checks(self, limits: Optional[dict] = None) -> List[dict]:
+        """Every program target reached within 1 degree; the sample count; the preview inside the envelope."""
+        from ...settlement.crow_terms import manifest_check
+        bounds = self.check_bounds(limits)
+        series = list(self.preview_series)
+        preview_props = {"t_ms": {"type": "array", "minItems": 20, "maxItems": self.max_preview_samples,
+                                  "items": {"type": "integer", "minimum": bounds["t_ms"][0], "maximum": bounds["t_ms"][1]}}}
+        for s in series[1:]:
+            lo, hi = bounds[s]
+            preview_props[s] = {"type": "array", "items": {"type": "integer", "minimum": lo, "maximum": hi}}
+        return [
+            manifest_check("arrivals", ["summary", "arrivals"], {
+                "type": "array", "minItems": 3, "maxItems": self.max_targets,
+                "items": {"type": "object", "required": ["reached", "sample", "max_error_deg", "t_ms"],
+                          "properties": {"reached": {"const": True}, "sample": {"type": "integer", "minimum": 0},
+                                         "max_error_deg": {"type": "number", "minimum": 0, "maximum": 1},
+                                         "t_ms": {"type": "integer", "minimum": 0}}}}),
+            manifest_check("samples", ["stats", "samples"], {"type": "integer", "minimum": 125, "maximum": self.max_samples}),
+            manifest_check("preview-bounds", ["preview"], {"type": "object", "required": series, "properties": preview_props}),
+        ]
+
+    def deliverable_claims(self) -> str:
+        return ("every program target reached within 1 degree, no datasheet or continuity violation, and a preview of "
+                "the recording as integer series (time in ms, joint positions in millidegrees, joint speeds in "
+                "millidegrees per second)")
+
     def verify_preview(self, preview: dict, manifest: dict) -> List[CheckResult]:
         """The checks Crow's adjudicators can also run on the signed preview (see crow_template)."""
         res = []
@@ -207,6 +245,29 @@ class DobotCR3A:
         return checks.verify_episode_dir(Path(episode_dir), order_raw, fingerprint)
 
     # ------------------------------------------------------------------ lab
+    def default_connection(self) -> dict:
+        return {"dashboard_port": 29999, "feedback_port": 30004}
+
+    def halt(self, wait_s: float = 20.0) -> bool:
+        """A job in mid-motion runs in a daemon thread that would die with the process, leaving the arm moving and
+        enabled (bug hunt 2026-12-09, S1). Ask it to stop and disable the arm, and wait for that. Closing the window
+        is not covered: Windows ends the process at once."""
+        import time
+        episode.ABORT.set()
+        if episode.IDLE.is_set():
+            return True
+        print("\n[agent] Ctrl+C during a run: stopping and disabling the arm before exiting...", flush=True)
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            try:
+                if episode.IDLE.wait(0.2):
+                    print("[agent] the arm is stopped and disabled.", flush=True)
+                    return True
+            except KeyboardInterrupt:
+                print("[agent] still stopping the arm: wait a moment.", flush=True)
+        print("[agent] WARNING: could not confirm that the arm stopped. Press the emergency stop.", flush=True)
+        return False
+
     def probe(self, host: str, dashboard_port: int = 29999, **_) -> RobotStatus:
         """Read-only: dashboard reachable (TCP mode), mode, alarms. Ready = disabled with no alarm (D16)."""
         try:

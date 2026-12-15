@@ -19,7 +19,13 @@ against deterministic checks; the payment is released only if they pass.
   as `roaas-seller` (D33), configured with `crow/seller.json` and `crow/template.json`, deployed by hand from
   `.github/workflows/seller-worker.yml`. It holds the selling key and answers Crow's request inbox.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D40);
+- **Devices (D41):** the service knows a device only through its adapter (`provider/roaas/robots/base.py`); each
+  device has `docs/devices/<id>/` and `scripts/devices/<id>/`. The CR3A is the only one built; a **ModalAI
+  Starling 2** drone is next, a plan only (`docs/devices/modalai_starling_2/README.md`: the map of a space, in two phases
+  approved by the pilot), and needs its pilot for every flight
+  (`unattended = False`: on-site approval only). `tests/test_devices.py` keeps device code out of the service.
+
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D41);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-09)
@@ -77,8 +83,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
    steps).
 5. **Before a run with nobody at the arm:** D27's list.
 6. **Agent:**
-   - the split between the service and the DOBOT CR3A: a classification first, no file moved without the user's
-     choice (moving `provider/`, `crow/` or `cloud/` deploys; the mini PC's shortcuts point into `scripts/windows/`);
+   - the drone (D41): the answers to `docs/devices/modalai_starling_2/README.md`'s questions first, then PX4's simulator,
+     the adapter, and the Worker taking its offers and prices from the device's own folder;
    - refine `RECORDING_OVERHEAD_S` (15 s, interim, D26) from the pilot's telemetry once the user copies it;
    - phase 7 docs.
 7. **January 2027:** notifications other than email for what needs the operator.
@@ -126,7 +132,9 @@ ROAAS_CLOUD_E2E=1 CROW_REPO=$HOME/dev/crow .venv/bin/python -m pytest -q   # + l
 ## Rules
 
 - **Never move the robot.** Never run anything with `--live`, never type or send `ENABLE`, never send motion
-  commands. Only the user, at the arm, does that. Fake robot (`kits/dobot_kit/fake_dobot.py`) only.
+  commands. Only the user, at the arm, does that. Fake robot (`kits/dobot_kit/fake_dobot.py`) only. The same for the
+  drone: never arm it, never send it PX4, MAVLink, motor or configuration commands; read-only diagnostics over SSH
+  only when the user allows them, with the props off; PX4's simulator only, and a real flight only with its pilot.
 - **Testnet only.** No mainnet keys, no real funds. Never create or fund a wallet, and never run a downloaded
   script, without the user's explicit "yes" in the chat. Ask before any step that is hard to undo (deploy,
   push, deleting data).

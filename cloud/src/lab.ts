@@ -3,7 +3,7 @@
 // robot with the operator on duty, quotes are accepted, and each one is validated by the lab's own Python code.
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
-import { checkScope, priceFor, sha256Hex, type Pricing } from './order';
+import { checkScope, priceFor, sha256Hex, taskTypes, type Pricing } from './order';
 import * as P from './proposals';
 import * as I from './inbox';
 import pricingFile from '../../crow/pricing.json';
@@ -343,7 +343,7 @@ export class Lab extends DurableObject<Env> {
 
   private async quote(req: Request, origin: string): Promise<Response> {
     const body = (await req.json().catch(() => ({}))) as Json;
-    const { order, error } = await checkScope(body.scope, this.env.ROBOT_ID);
+    const { order, error } = await checkScope(body.scope, this.env.ROBOT_ID, taskTypes(this.pricing()));
     if (error) return json({ error, reason: reasonFor('The order cannot be read', [error]) }, 400);
     // The seller adapter does not pass the buyer to quote: the limit is global (the adapter has its own too).
     const buyer = typeof body.buyer === 'string' ? body.buyer.toLowerCase() : '';

@@ -769,4 +769,33 @@ doing as much of the setup as it can.
   account has two-factor authentication. If others share the tailnet, an access rule limits this PC to the operator's
   devices.
 
+**D41. The service and its devices, separated; the second device is a ModalAI Starling 2 drone.** The user,
+2026-12-14: ROaaS grows beyond the DOBOT CR3A, and the next device is the lab's ModalAI Starling 2 (an indoor drone,
+VOXL 2 with PX4), whose first task is the map of a space.
+
+- **The boundary.** The service (job API, lab agent, approvals and policies, Crow's terms, checks and catalogue,
+  operator commands) asks the device's adapter (`provider/roaas/robots/base.py`) for everything that depends on the
+  device, and imports nothing from a device's package (`tests/test_devices.py`). Moved into the CR3A's adapter: its
+  Crow checks (arrivals, samples, preview bounds) and the sentence that says what a run proves, the speed as a
+  percentage and its cap in the catalogue, the controller's ports, the Ctrl+C halt, the kit's legacy order file. The
+  job API takes its task types from the device's `pricing.json`, and multiplies by `repetitions` when the formula
+  names them, instead of naming the CR3A's tasks.
+- **Nothing changes for the CR3A.** All nine Crow files (production, rehearsal, staging) rebuild byte for byte, so the
+  seller Workers' configuration does not change; the CLI keeps `--dashboard-port` and `--feedback-port`; the lab PC's
+  shortcuts and `start-agent.ps1` stay where they are. Only the exhibition demo moved, to
+  `scripts/devices/dobot_cr3a/`.
+- **A device may refuse runs with nobody at it** (`unattended = False`): the lab agent and the CLI then accept only
+  on-site approval. A drone needs its remote pilot for every flight, so email and automatic approval (D27, D35) are
+  not for it.
+- **One job API per device**, as the Worker was designed. A second device gets its own Worker, seller Worker, card,
+  Crow files, lab token, signing key and policy. Before its Worker is deployed, the Worker must take its offers and
+  prices from the device's own folder instead of `crow/` (not built yet).
+- **Layout.** Each device's documents in `docs/devices/<id>/`, its scripts in `scripts/devices/<id>/`; the CR3A's code
+  stays in `provider/roaas/robots/dobot_cr3a/` and its kit in `kits/`.
+- **The drone is a plan only** (`docs/devices/modalai_starling_2/README.md`). Its first task, `explore_map`, flies in
+  two phases: a fixed scan, then a path planned on the lab PC from the scan's map, which the pilot approves before it
+  flies. The lab PC talks to the drone over MAVLink (commands and telemetry) and SSH with a key (services, logs, maps;
+  never motion). The space, the pilot, the safety office, the drone's exact setup, the lab PC and what makes the map
+  worth buying come first. No code drives it.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

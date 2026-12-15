@@ -1,12 +1,21 @@
-"""The interface every robot adapter implements (docs/ARCHITECTURE.md §3.2).
+"""The interface every device adapter implements (docs/ARCHITECTURE.md §3.2, docs/devices/README.md).
 
-"Pure" methods never open a socket: the job API imports them to validate and price a quote.
-"Lab" methods talk to the robot and run only on the lab PC.
+ROaaS itself (the job API, the lab agent, approvals, Crow's terms, the catalogue) knows nothing about a particular
+robot: whatever depends on the device is asked of its adapter, through the methods below. A device is one
+subpackage of `roaas.robots` plus one line in the registry (`roaas/robots/__init__.py`).
+
+"Pure" methods never open a connection: the job API's quotes and `roaas offers build` use them.
+"Lab" methods talk to the device and run only on the lab PC.
+
+What every adapter's signed manifest must hold, because the service's own Crow checks read it (`crow_terms.template`):
+`schema` (= `manifest_schema`), `status`, `program.record_only`, `recorder.simulator`, `signer.pubkey_sha256`,
+`summary.all_ok`, `summary.spec_violations`, `summary.continuity_violations`, `order.nonce`, `order.order_sha256`,
+`task.robot`, `task.task`, and a `preview` object of integer series named in `preview_series`, `t_ms` first.
 """
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Protocol
+from typing import Dict, List, Optional, Protocol, Tuple
 
 from ..core.approval import Approval
 from ..core.model import CheckResult, Deal, Episode, Estimate, RobotStatus, Task, Validation
@@ -18,8 +27,23 @@ class TaskType(Protocol):
 
 
 class RobotAdapter(Protocol):
-    robot_id: str
-    model: str
+    robot_id: str                   # e.g. "dobot_cr3a": the order's `robot`, the cloud's ROBOT_ID
+    model: str                      # e.g. "DOBOT CR3A": shown to buyers
+
+    # what the signed manifest and its preview look like (read by the service's Crow checks)
+    manifest_schema: str
+    preview_series: Tuple[str, ...]  # "t_ms" first
+    max_preview_samples: int
+    max_preview_step_ms: int
+    telemetry_note: str              # e.g. "125 Hz": how the full telemetry is described to buyers
+
+    # how fast an order asks the device to go, as a percentage of the device's own maximum; the lab's limit for runs
+    # with nobody at the device (approval by email or automatic) is a percentage too
+    speed_name: str                  # the order's parameter, e.g. "speed_factor"
+
+    # may the device run with nobody at it (approval by email, D35, or automatic, D27)? False for a device whose rules
+    # need a person in control during every run (a drone: its remote pilot). The lab agent then takes on-site only.
+    unattended: bool
 
     # ---- pure
     def task_types(self) -> Dict[str, str]:
@@ -31,25 +55,51 @@ class RobotAdapter(Protocol):
     def validate(self, task: Task, limits: Optional[dict] = None) -> Validation:
         """Errors and warnings against `limits` (default: the public ones). Never clamps."""
 
-    def estimate(self, task: Task) -> Estimate: ...
+    def estimate(self, task: Task, limits: Optional[dict] = None) -> Estimate: ...
 
     def program(self, task: Task, limits: Optional[dict] = None) -> List[list]:
-        """The robot-level program (for an arm: the joint targets in order, home included)."""
+        """The device-level program (for an arm: the joint targets in order, home included)."""
 
     def plan_text(self, task: Task, limits: Optional[dict] = None) -> str:
         """The program as the operator reads it before approving."""
 
+    def speed_percent(self, task: Task) -> int:
+        """The order's speed as a percentage of the device's maximum (100 when the order does not say)."""
+
+    def limits_for_unattended(self, limits: dict, max_percent: int) -> dict:
+        """The published limits as the catalogue offers them: a speed above `max_percent` is never offered (D38)."""
+
+    def params_schema(self, task_type: str, limits: Optional[dict] = None) -> dict:
+        """JSON Schema of the order's `params` for this task type (published in the catalogue)."""
+
+    def example_order(self, task_type: str) -> dict: ...
+
+    def duration_note(self) -> str: ...
+
     def check_bounds(self, limits: Optional[dict] = None) -> Dict[str, List[int]]:
-        """Integer [min, max] per preview column, for Crow's json_schema checks."""
+        """Integer [min, max] per preview series, for Crow's json_schema checks."""
+
+    def crow_checks(self, limits: Optional[dict] = None) -> List[dict]:
+        """The device's own deterministic Crow checks (on the signed manifest), added to the service's."""
+
+    def deliverable_claims(self) -> str:
+        """What a completed run proves, in the deal's description: '<claims> inside the lab's published envelope'."""
 
     def verify_preview(self, preview: dict, manifest: dict) -> List[CheckResult]:
         """Checks on the delivered preview alone (what Crow's adjudicators can also read)."""
 
     def verify_episode_dir(self, episode_dir: Path, order_raw: Optional[bytes]) -> List[CheckResult]:
-        """Every robot-specific check on a full episode folder (full telemetry)."""
+        """Every device-specific check on a full episode folder (full telemetry)."""
 
     # ---- lab
-    def probe(self, host: str, **ports) -> RobotStatus: ...
+    def default_connection(self) -> dict:
+        """How the lab PC reaches the device besides its host (ports, links), as keyword arguments."""
+
+    def probe(self, host: str, **connection) -> RobotStatus: ...
 
     def execute(self, task: Task, *, host: str, robot_info: dict, approval: Approval, signer,
-                out_dir: Path, deal: Deal, **options) -> Episode: ...
+                out_dir: Path, deal: Deal, **connection) -> Episode: ...
+
+    def halt(self, wait_s: float = 20.0) -> bool:
+        """Ctrl+C in the agent's window: stop any motion and make the device safe before the process exits.
+        True when nothing is left moving. Never raises."""

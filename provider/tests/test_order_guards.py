@@ -103,7 +103,7 @@ def _mode(fake_robot):
 
 
 def test_ctrl_c_mid_motion_stops_and_disables_the_arm(fake_robot, robot_info, signer, tmp_path):
-    from roaas.cli import halt_arm
+    from roaas.cli import halt_robot
     from roaas.robots.dobot_cr3a import episode
     from roaas.robots.dobot_cr3a.kit import dobot_proto as dp
     slow = order([[20, -20, 30, 30, -30, 60], [-20, 20, -30, -30, 30, -60]], speed=5)
@@ -115,7 +115,7 @@ def test_ctrl_c_mid_motion_stops_and_disables_the_arm(fake_robot, robot_info, si
         while time.time() - t0 < 30 and _mode(fake_robot) != dp.MODE_RUNNING:
             time.sleep(0.1)
         assert _mode(fake_robot) == dp.MODE_RUNNING
-        assert halt_arm(wait_s=15) is True
+        assert halt_robot("dobot_cr3a", wait_s=15) is True
         assert _mode(fake_robot) == dp.MODE_DISABLED
         worker.join(30)
         assert not worker.is_alive()

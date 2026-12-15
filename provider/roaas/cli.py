@@ -32,7 +32,7 @@ from .core.model import Cancelled, Deal, NotReady
 from .core.packaging import build_delivery
 from .core.tasks import TaskError, parse_task
 from .core.verify import verify_delivery
-from .robots import get_adapter
+from .robots import DEFAULT_ROBOT, get_adapter
 
 
 def _load_task(path):
@@ -62,14 +62,38 @@ def cmd_validate(a):
     print(f"  recording at most ~{est.recording_upper_s:.0f} s")
 
 
+def _connection(adapter, a) -> dict:
+    """How to reach the device: the adapter's defaults, then --connection NAME=VALUE, then the DOBOT's port flags."""
+    conn = dict(adapter.default_connection())
+    for item in getattr(a, "connection", None) or []:
+        name, sep, value = item.partition("=")
+        if not sep or not name.strip():
+            sys.exit(f"--connection {item!r}: write NAME=VALUE")
+        value = value.strip()
+        conn[name.strip().replace("-", "_")] = int(value) if value.isdigit() else value
+    for name in ("dashboard_port", "feedback_port"):
+        if getattr(a, name, None) is not None:
+            conn[name] = getattr(a, name)
+    return conn
+
+
+def _connection_args(p, feedback: bool = True) -> None:
+    p.add_argument("--connection", action="append", metavar="NAME=VALUE",
+                   help="how to reach the device besides --host (repeatable), e.g. dashboard_port=29999")
+    p.add_argument("--dashboard-port", type=int, help="DOBOT: the dashboard port (default 29999)")
+    if feedback:
+        p.add_argument("--feedback-port", type=int, help="DOBOT: the feedback port (default 30004)")
+
+
 def cmd_probe(a):
-    st = get_adapter(a.robot).probe(a.host, dashboard_port=a.dashboard_port)
+    adapter = get_adapter(a.robot)
+    st = adapter.probe(a.host, **_connection(adapter, a))
     print(json.dumps(st.__dict__, indent=2))
     sys.exit(0 if st.ready else 1)
 
 
 def cmd_run(a):
-    from .robots.dobot_cr3a.kit import signers
+    from .core import signing
     from .settlement.manual import package_zip
 
     task = _load_task(a.order)
@@ -81,11 +105,10 @@ def cmd_run(a):
     if local and a.live:
         sys.exit("--live is for the real robot; the simulator on this machine runs without it.")
     policy = approvals.OnSiteConsole() if a.live else approvals.SimulatorOnly()
-    signer = signers.make_signer(a.signer, a.keys_dir)
+    signer = signing.make_signer(a.signer, a.keys_dir)
     try:
         ep = adapter.execute(task, host=a.host, robot_info=info, approval=policy, signer=signer,
-                             out_dir=Path(a.out), deal=Deal(settlement="manual"),
-                             dashboard_port=a.dashboard_port, feedback_port=a.feedback_port)
+                             out_dir=Path(a.out), deal=Deal(settlement="manual"), **_connection(adapter, a))
     except (NotReady, Cancelled, ValueError) as e:
         sys.exit(f"[run] {type(e).__name__}: {e}")
     print("\n[verify]")
@@ -117,13 +140,12 @@ def cmd_verify_delivery(a):
     sys.exit(0 if ok else 1)
 
 
-DEFAULT_PRICING = {
-    "token": "PLACEHOLDER: Crow Test USDC token address on Sepolia",
-    "deliver_within_sec": 259200,
-    "joint_waypoints": {"formula": "base + per_waypoint x waypoints", "base": "PLACEHOLDER", "per_waypoint": "PLACEHOLDER"},
-    "repeatability": {"formula": "base + per_waypoint x waypoints x repetitions", "base": "PLACEHOLDER",
-                      "per_waypoint": "PLACEHOLDER"},
-}
+def default_pricing(adapter) -> dict:
+    """Placeholder prices for a device's task types. The job API prices `base + per_waypoint x waypoints`, times the
+    order's `repetitions` when the formula names them (cloud/src/order.ts)."""
+    return {"token": "PLACEHOLDER: Crow Test USDC token address on Sepolia", "deliver_within_sec": 259200,
+            **{name: {"formula": "base + per_waypoint x waypoints", "base": "PLACEHOLDER", "per_waypoint": "PLACEHOLDER"}
+               for name in adapter.task_types()}}
 
 
 def cmd_offers(a):
@@ -134,14 +156,14 @@ def cmd_offers(a):
     out.mkdir(parents=True, exist_ok=True)
     pricing_path = Path(a.pricing) if a.pricing else out / "pricing.json"
     if not pricing_path.exists():
-        pricing_path.write_text(ct.dumps(DEFAULT_PRICING))
+        pricing_path.write_text(ct.dumps(default_pricing(adapter)))
         print(f"[offers] wrote placeholder prices to {pricing_path}: fill them in")
     pricing = json.loads(pricing_path.read_text())
     tmpl = ct.template(adapter, a.fingerprint.lower(), rehearsal=a.rehearsal)
     bad = ct.floats_in(tmpl)
     if bad:
         sys.exit(f"[offers] the template holds non-integer numbers (Crow ADR-0022): {bad[:5]}")
-    cfg = ct.adapter_config(a.job_api, a.payout, {"deliverWithinSec": int(pricing.get("deliver_within_sec", 259200))},
+    cfg = ct.adapter_config(adapter, a.job_api, a.payout, {"deliverWithinSec": int(pricing.get("deliver_within_sec", 259200))},
                             quote_auth=not a.no_quote_auth)
     (out / "template.json").write_text(ct.dumps(tmpl))
     (out / "seller.json").write_text(ct.dumps(cfg))
@@ -169,7 +191,7 @@ def cmd_terms(a):
 def cmd_agent(a):
     import os
     from .agent.agent import LabAgent, crow_terms_fetcher
-    from .robots.dobot_cr3a.kit import signers
+    from .core import signing
 
     token = os.environ.get(a.token_env, "")
     if not token:
@@ -180,6 +202,9 @@ def cmd_agent(a):
     if local and a.live:
         sys.exit("[agent] --live is for the real robot; the simulator on this machine runs without it "
                  "(and takes only rehearsal deals)")
+    adapter = get_adapter(a.robot)
+    if a.approval in ("auto", "email") and not getattr(adapter, "unattended", False):
+        sys.exit(f"[agent] {adapter.model} may not run with nobody at it: --approval on-site only")
     policy_key = None
     if a.approval == "auto":
         from .core import policy as policies
@@ -196,15 +221,15 @@ def cmd_agent(a):
     elif a.approval == "email":
         policy = approvals.EmailApproved()
         print(f"[agent] APPROVAL BY EMAIL: no ENABLE. A job runs once the operator approves it from the email's link, "
-              f"after a {policy.warning_s:g} s warning, at speed_factor {policy.max_speed} at most. "
+              f"after a {policy.warning_s:g} s warning, at {policy.max_speed}% of the device's speed at most. "
               f"Pause with `roaas ops pause` before anyone enters the cell.")
     else:
         policy = "on-site-job" if a.live else approvals.SimulatorOnly()
     agent = LabAgent(cloud=a.cloud, token=token, robot_info=json.loads(Path(a.robot_info).read_text(encoding="utf-8")),
-                     host=a.host, approval=policy,
-                     signer=signers.make_signer(a.signer, a.keys_dir), out_dir=Path(a.out),
-                     dashboard_port=a.dashboard_port, feedback_port=a.feedback_port, on_duty=not a.off_duty,
-                     fetch_terms=crow_terms_fetcher(a.crow_operators), policy_key=policy_key)
+                     host=a.host, approval=policy, robot_id=a.robot,
+                     signer=signing.make_signer(a.signer, a.keys_dir), out_dir=Path(a.out),
+                     on_duty=not a.off_duty, fetch_terms=crow_terms_fetcher(a.crow_operators), policy_key=policy_key,
+                     **_connection(adapter, a))
     # A click in the Windows console would pause the agent at its next line of output (2026-12-09: an approved job
     # waited for Enter): QuickEdit off while the agent runs.
     previous_mode, note = console.disable_quick_edit()
@@ -214,32 +239,16 @@ def cmd_agent(a):
         agent.run()
     except KeyboardInterrupt:
         agent.stop.set()
-        halt_arm()
+        halt_robot(a.robot)
         print("\n[agent] stopped")
     finally:
         console.restore_mode(previous_mode)
 
 
-def halt_arm(wait_s: float = 20.0) -> bool:
-    """Ctrl+C in the agent window: a job in mid-motion runs in a daemon thread that would die with the process,
-    leaving the arm moving and enabled. Ask it to stop and disable the arm, and wait for that before exiting.
-    True when no motion is left running. Closing the window is not covered: Windows ends the process at once."""
-    import time
-    from .robots.dobot_cr3a import episode
-    episode.ABORT.set()
-    if episode.IDLE.is_set():
-        return True
-    print("\n[agent] Ctrl+C during a run: stopping and disabling the arm before exiting...", flush=True)
-    deadline = time.time() + wait_s
-    while time.time() < deadline:
-        try:
-            if episode.IDLE.wait(0.2):
-                print("[agent] the arm is stopped and disabled.", flush=True)
-                return True
-        except KeyboardInterrupt:
-            print("[agent] still stopping the arm: wait a moment.", flush=True)
-    print("[agent] WARNING: could not confirm that the arm stopped. Press the emergency stop.", flush=True)
-    return False
+def halt_robot(robot_id: str, wait_s: float = 20.0) -> bool:
+    """Ctrl+C in the agent window: the device's adapter stops any motion and makes the device safe before the process
+    exits (for the DOBOT: stop and disable the arm). True when nothing is left moving."""
+    return get_adapter(robot_id).halt(wait_s)
 
 
 def _lab_http(cloud: str, token: str, method: str, path: str, body=None):
@@ -464,8 +473,8 @@ def main(argv=None):
     p.set_defaults(func=cmd_validate)
     p = sub.add_parser("probe")
     p.add_argument("--host", required=True)
-    p.add_argument("--robot", default="dobot_cr3a")
-    p.add_argument("--dashboard-port", type=int, default=29999)
+    p.add_argument("--robot", default=DEFAULT_ROBOT)
+    _connection_args(p, feedback=False)
     p.set_defaults(func=cmd_probe)
     p = sub.add_parser("run")
     p.add_argument("order")
@@ -476,8 +485,7 @@ def main(argv=None):
     p.add_argument("--keys-dir", default="keys")
     p.add_argument("--out", default="episodes")
     p.add_argument("--deliveries", default="deliveries")
-    p.add_argument("--dashboard-port", type=int, default=29999)
-    p.add_argument("--feedback-port", type=int, default=30004)
+    _connection_args(p)
     p.add_argument("--crow-delivery", action="store_true", help="also write a roaas-episode/1 delivery (test)")
     p.add_argument("--telemetry-url", help="where the encrypted full telemetry will be served (https://...)")
     p.set_defaults(func=cmd_run)
@@ -489,7 +497,7 @@ def main(argv=None):
     p.set_defaults(func=cmd_verify_delivery)
     p = sub.add_parser("offers")
     p.add_argument("action", choices=["build"])
-    p.add_argument("--robot", default="dobot_cr3a")
+    p.add_argument("--robot", default=DEFAULT_ROBOT)
     p.add_argument("--fingerprint", required=True, help="SHA-256 hex of the lab key (printed after every run)")
     p.add_argument("--job-api", default="https://PLACEHOLDER.vercel.app", help="base URL of the ROaaS job API")
     p.add_argument("--payout", default="PLACEHOLDER", help="0x address that receives payments")
@@ -510,14 +518,15 @@ def main(argv=None):
     p = sub.add_parser("agent")
     p.add_argument("--cloud", **_cloud_arg(), help="base URL of the ROaaS job API, e.g. https://roaas.<you>.workers.dev "
                                                   "(default: $ROAAS_CLOUD)")
+    p.add_argument("--robot", default=DEFAULT_ROBOT, help="the device this lab PC drives (default: $ROAAS_ROBOT, "
+                                                           "else dobot_cr3a)")
     p.add_argument("--robot-info", required=True)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--live", action="store_true")
     p.add_argument("--signer", choices=["software", "tpm"], default="software")
     p.add_argument("--keys-dir", default="keys")
     p.add_argument("--out", default="episodes")
-    p.add_argument("--dashboard-port", type=int, default=29999)
-    p.add_argument("--feedback-port", type=int, default=30004)
+    _connection_args(p)
     p.add_argument("--token-env", default="ROAAS_LAB_TOKEN")
     p.add_argument("--off-duty", action="store_true", help="connect, but accept no quotes")
     p.add_argument("--crow-operators", default="https://api.crow.direct,https://api2.crow.direct",
@@ -531,7 +540,7 @@ def main(argv=None):
     p.add_argument("action", choices=["keygen", "set", "show"])
     p.add_argument("--key", default="secrets/admin-policy.pem", help="keygen/set: the administrator's private key")
     p.add_argument("--cloud", help="set/show: base URL of the job API")
-    p.add_argument("--robot", default="dobot_cr3a")
+    p.add_argument("--robot", default=DEFAULT_ROBOT)
     p.add_argument("--buyers", help="set: comma-separated 0x addresses allowed to run the robot without ENABLE")
     p.add_argument("--max-speed", type=int, default=75)
     p.add_argument("--jobs-per-day", type=int, default=10)

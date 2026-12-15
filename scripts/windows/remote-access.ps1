@@ -204,7 +204,7 @@ function Show-State {
     $internet = Get-Route '1.1.1.1'
     if (-not $internet) { Say STOP 'No route to the internet.' }
     elseif (Test-Tailscale $internet.Alias $tsAlias) { Say STOP "Internet traffic goes through Tailscale ($($internet.Alias))." }
-    elseif ($robot -and $internet.Alias -eq $robot.Alias) { Say STOP "Internet traffic goes through the robot's adapter ($($internet.Alias)): see minipc-network.md." }
+    elseif ($robot -and $internet.Alias -eq $robot.Alias) { Say STOP "Internet traffic goes through the robot's adapter ($($internet.Alias)): see docs/devices/dobot_cr3a/minipc-network.md." }
     else { Say OK "Internet via $($internet.Alias) from $($internet.Source) (this address must NOT accept Remote Desktop)" }
 
     # Windows Firewall and Remote Desktop.

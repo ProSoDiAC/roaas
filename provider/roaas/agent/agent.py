@@ -32,7 +32,7 @@ from ..core.approval import Automatic, EmailApproved, OnHold, OnSiteJobConsole, 
 from ..core.model import Cancelled, Deal, Declined, NotReady
 from ..core.packaging import build_delivery
 from ..core.tasks import TaskError, parse_task
-from ..robots import get_adapter
+from ..robots import DEFAULT_ROBOT, get_adapter
 from ..settlement import crow_checks
 
 STATUS_EVERY_S = 10
@@ -87,16 +87,19 @@ def crow_terms_fetcher(operators: str = CROW_OPERATORS, timeout_s: float = 20) -
 
 class LabAgent:
     def __init__(self, *, cloud: str, token: str, robot_info: dict, host: str, approval, signer, out_dir: Path,
-                 robot_id: str = "dobot_cr3a", dashboard_port: int = 29999, feedback_port: int = 30004,
-                 on_duty: bool = True, log: Callable[[str], None] = print,
+                 robot_id: str = DEFAULT_ROBOT, on_duty: bool = True, log: Callable[[str], None] = print,
                  fetch_terms: Optional[Callable[[dict], dict]] = None,
-                 operator_state: Optional[Callable[[], dict]] = None, policy_key=None):
+                 operator_state: Optional[Callable[[], dict]] = None, policy_key=None, **connection):
+        """`connection`: how to reach the device besides `host`, on top of its adapter's defaults (for the DOBOT
+        CR3A: dashboard_port, feedback_port)."""
         self.cloud = cloud.rstrip("/")
         self.ws_url = self.cloud.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/api/lab/ws"
         self.token, self.robot_info, self.host = token, robot_info, host
         self.approval, self.signer, self.out_dir = approval, signer, Path(out_dir)
         self.adapter = get_adapter(robot_id)
-        self.ports = {"dashboard_port": dashboard_port, "feedback_port": feedback_port}
+        if isinstance(approval, (Automatic, EmailApproved)) and not getattr(self.adapter, "unattended", False):
+            raise ValueError(f"{self.adapter.model} may not run with nobody at it: approval on-site only")
+        self.ports = {**self.adapter.default_connection(), **connection}
         self.on_duty, self.log = on_duty, log
         self.jobs: "queue.Queue[dict]" = queue.Queue()
         self.seen: set = set()
@@ -139,7 +142,7 @@ class LabAgent:
         if self.busy or not self.robot_lock.acquire(blocking=False):
             return dict(st, busy=True, ready=False, reason="running a job")
         try:
-            p = self.adapter.probe(self.host, dashboard_port=self.ports["dashboard_port"])
+            p = self.adapter.probe(self.host, **self.ports)
         finally:
             self.robot_lock.release()
         return dict(st, ready=p.ready, reason=p.reason, mode=p.mode)
@@ -435,7 +438,7 @@ def _order_line(order_text: str) -> str:
         o = json.loads(order_text)
         params = o.get("params", o)
         wps = params.get("waypoints")
-        return (f"{str(o.get('order_id', '?'))[:40]}, {o.get('task', 'joint_waypoints')}"
+        return (f"{str(o.get('order_id', '?'))[:40]}, {o.get('task', 'legacy order')}"
                 + (f", {len(wps)} waypoints" if isinstance(wps, list) else "")
                 + (f", speed {params['speed_factor']}%" if "speed_factor" in params else ""))
     except Exception:

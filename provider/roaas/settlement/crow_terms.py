@@ -1,4 +1,7 @@
-"""Crow deal terms for ROaaS, generated from a robot adapter and the lab's published limits (phase 4).
+"""Crow deal terms for ROaaS, generated from a device adapter and the lab's published limits (phase 4).
+
+The service writes what every device's deal shares (the delivery's format, the order, the signature, a completed
+run, the preview's shape); the adapter adds its own checks and claims (`crow_checks`, `deliverable_claims`).
 
 Outputs (written by `roaas offers build`):
   template.json  the deal template the seller adapter fills with the buyer's scope ({{placeholders}})
@@ -6,7 +9,7 @@ Outputs (written by `roaas offers build`):
   offers.json    the agent-readable offer catalogue: what each task is, its order schema, limits, checks, price
 
 Scope (what a buyer sends to /quote; the adapter takes only strings and integers):
-  task         "joint_waypoints" | "repeatability"
+  task         one of the adapter's task types (for the DOBOT CR3A: "joint_waypoints" | "repeatability")
   orderText    the order exactly as the lab will hash and store it (roaas-task/1, compact JSON)
   nonce        the order's 32-hex nonce (lowercase)
   orderSha256  SHA-256 of orderText's UTF-8 bytes
@@ -26,12 +29,19 @@ from ..core.canonical import sha256_hex
 from ..core.packaging import CIPHER, FORMAT
 from ..core.tasks import parse_task
 
-SCOPE_RULES = {
-    "task": {"type": "string", "pattern": "^(joint_waypoints|repeatability)$"},
+ORDER_SCOPE_RULES = {
     "orderText": {"type": "string", "pattern": "^\\{[\\s\\S]{20,3000}\\}\\s*$"},
     "nonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
     "orderSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
 }
+
+
+def scope_rules(adapter) -> Dict[str, dict]:
+    """The scope rules for one device: its task types, then the order's fields (the same for every device)."""
+    names = list(adapter.task_types())
+    if not all(re.fullmatch(r"[a-z][a-z0-9_]{0,31}", n) for n in names):
+        raise ValueError("task type names: lowercase letters, digits and _, starting with a letter")
+    return {"task": {"type": "string", "pattern": "^(" + "|".join(names) + ")$"}, **ORDER_SCOPE_RULES}
 B64 = "^[A-Za-z0-9+/]+={0,2}$"
 TIMING = {"offerExpiresInSec": 3600, "fundWithinSec": 7200, "deliverWithinSec": 259200,
           "judgeWithinSec": 600, "fallbackWithinSec": 600, "appealWindowSec": 0, "appealDecideSec": 600}
@@ -66,13 +76,7 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
     `rehearsal`: terms for a run on the simulator only (never for a deal), as in Crow's pilot bridge."""
     if not re.fullmatch(r"[0-9a-f]{64}", fingerprint or ""):
         raise ValueError("fingerprint must be 64 lowercase hex characters (the lab key's SHA-256)")
-    bounds = adapter.check_bounds(limits)
     series = list(adapter.preview_series)
-    preview_props = {"t_ms": {"type": "array", "minItems": 20, "maxItems": adapter.max_preview_samples,
-                              "items": {"type": "integer", "minimum": bounds["t_ms"][0], "maximum": bounds["t_ms"][1]}}}
-    for s in series[1:]:
-        lo, hi = bounds[s]
-        preview_props[s] = {"type": "array", "items": {"type": "integer", "minimum": lo, "maximum": hi}}
     checks = [
         {"id": "format", "type": "json_schema", "required": True, "schema": {
             "type": "object", "additionalProperties": False,
@@ -121,14 +125,7 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
                             "properties": {"all_ok": {"const": True},
                                            "spec_violations": {"type": "integer", "minimum": 0, "maximum": 0},
                                            "continuity_violations": {"type": "integer", "minimum": 0, "maximum": 0}}}}})},
-        manifest_check("arrivals", ["summary", "arrivals"], {
-            "type": "array", "minItems": 3, "maxItems": adapter.max_targets,
-            "items": {"type": "object", "required": ["reached", "sample", "max_error_deg", "t_ms"],
-                      "properties": {"reached": {"const": True}, "sample": {"type": "integer", "minimum": 0},
-                                     "max_error_deg": {"type": "number", "minimum": 0, "maximum": 1},
-                                     "t_ms": {"type": "integer", "minimum": 0}}}}),
-        manifest_check("samples", ["stats", "samples"], {"type": "integer", "minimum": 125, "maximum": adapter.max_samples}),
-        manifest_check("preview-bounds", ["preview"], {"type": "object", "required": series, "properties": preview_props}),
+        *adapter.crow_checks(limits),
         {"id": "preview-lengths", "type": "equal_lengths", "required": True,
          "series": [{"pointer": f"/manifest/preview/{s}"} for s in series]},
         {"id": "preview-time", "type": "monotonic_column", "required": True,
@@ -140,10 +137,9 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
         f"JSON document, {FORMAT}. The order is the buyer's: nonce {{{{nonce}}}}, order SHA-256 {{{{orderSha256}}}}, "
         "carried byte for byte in order_text. The document holds the lab's manifest twice, as the exact text the lab's "
         "key signed (manifest_text, ECDSA P-256, signature in manifest_sig, key in pubkey_spki_b64) and as the same "
-        "object (manifest), which names this order, a completed run on the robot (not a simulator), every program "
-        "target reached within 1 degree, no datasheet or continuity violation, and a preview of the recording as "
-        "integer series (time in ms, joint positions in millidegrees, joint speeds in millidegrees per second) inside "
-        "the lab's published envelope. The full 125 Hz telemetry (telemetry.csv.gz, its SHA-256 in the signed "
+        "object (manifest), which names this order, a completed run on the robot (not a simulator), "
+        f"{adapter.deliverable_claims()} inside "
+        f"the lab's published envelope. The full {adapter.telemetry_note} telemetry (telemetry.csv.gz, its SHA-256 in the signed "
         "manifest) is linked from full_telemetry, encrypted; its key is in this document, so the buyer can read it "
         "once the deal is released. The signer key's fingerprint is given to the buyer separately.")
     if rehearsal:
@@ -153,7 +149,7 @@ def template(adapter, fingerprint: str, limits: Optional[dict] = None, rehearsal
             "checks": checks}
 
 
-def adapter_config(job_api_base: str, payout_address: str = "", timing: Optional[dict] = None,
+def adapter_config(adapter, job_api_base: str, payout_address: str = "", timing: Optional[dict] = None,
                    quote_requests_per_minute: int = 30, quote_auth: bool = True) -> Dict[str, Any]:
     t = dict(TIMING, **(timing or {}))
     if t["deliverWithinSec"] < MIN_DELIVER_WITHIN_SEC:
@@ -161,7 +157,7 @@ def adapter_config(job_api_base: str, payout_address: str = "", timing: Optional
     base = job_api_base.rstrip("/") + "/"
     return {
         "template": "template.json",
-        "scope": SCOPE_RULES,
+        "scope": scope_rules(adapter),
         "options": QUOTE_OPTIONS,
         "sellerApi": {"baseUrl": base, "auth": {"env": JOB_API_KEY_ENV, "header": JOB_API_KEY_HEADER},
                       "quote": f"{base}api/crow/quote", "start": f"{base}api/crow/jobs",
@@ -179,10 +175,11 @@ def adapter_config(job_api_base: str, payout_address: str = "", timing: Optional
 
 def scope_for_order(order_raw: bytes) -> Dict[str, str]:
     """The scope a buyer sends for one order. Raises if the order cannot travel as a Crow scope."""
+    from ..robots import get_adapter
     task, _ = parse_task(order_raw)
     text = order_raw.decode("utf-8")
     scope = {"task": task.task, "orderText": text, "nonce": task.nonce, "orderSha256": sha256_hex(order_raw)}
-    problems = [k for k, r in SCOPE_RULES.items() if not re.fullmatch(r["pattern"], scope[k])]
+    problems = [k for k, r in scope_rules(get_adapter(task.robot)).items() if not re.fullmatch(r["pattern"], scope[k])]
     if problems:
         raise ValueError(f"order cannot be offered through Crow: {', '.join(problems)} "
                          "(nonce: 32 lowercase hex; order: 22 to 3002 characters of JSON)")
@@ -251,9 +248,7 @@ def offers_catalog(adapter, pricing: dict, job_api_base: str, limits: Optional[d
     (D38). The lab's own limits are unchanged."""
     from ..core.approval import EmailApproved
 
-    lim = dict(limits or adapter.public_limits())
-    if "max_speed_factor" in lim:
-        lim["max_speed_factor"] = min(int(lim["max_speed_factor"]), EmailApproved.MAX_SPEED)
+    lim = adapter.limits_for_unattended(dict(limits or adapter.public_limits()), EmailApproved.MAX_SPEED)
     validate = job_api_base.rstrip("/") + "/api/validate"
     via_card = {} if not card_url else {
         "card": card_url,
@@ -281,7 +276,7 @@ def offers_catalog(adapter, pricing: dict, job_api_base: str, limits: Optional[d
             "duration": adapter.duration_note(),
             "deliverable": {"format": FORMAT, "media_type": "application/json",
                             "contents": "signed manifest (text + object), signature, public key, order text, "
-                                        "integer preview series, link and key to the full encrypted 125 Hz telemetry"},
+                                        f"integer preview series, link and key to the full encrypted {adapter.telemetry_note} telemetry"},
             "checks": "deterministic only: see the deal template (template.json)",
             "price": {"token": pricing.get("token", "PLACEHOLDER"), "formula": p.get("formula", "PLACEHOLDER"),
                       "amounts_base_units": {k: v for k, v in p.items() if k != "formula"}},

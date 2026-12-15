@@ -100,6 +100,13 @@ class Never:
         return False
 
 
+def _speed(task):
+    """(the order's speed parameter, its value in percent of the device's maximum), from the task's adapter."""
+    from ..robots import get_adapter
+    adapter = get_adapter(task.robot)
+    return adapter.speed_name, adapter.speed_percent(task)
+
+
 class OnHold(RuntimeError):
     """The operator is off duty or has paused the lab: the job waits, nothing was started."""
 
@@ -111,7 +118,8 @@ class Automatic:
 
     - the buyer (read from the deal's terms on Crow) must be listed in the policy;
     - the task type must be allowed by the policy (all types when it names none);
-    - the order's speed_factor may not exceed the policy's (refused at quote time too, never clamped);
+    - the order's speed (a percentage of the device's maximum) may not exceed the policy's (refused at quote time
+      too, never clamped);
     - at most the policy's runs per local day, counted in `counter_file` on the lab PC;
     - the operator must be on duty and not paused (checked by the agent before the warning and after it);
     - a warning of the policy's length is shown on the lab PC before the arm is enabled.
@@ -143,9 +151,9 @@ class Automatic:
         a = self._auto()
         if "tasks" in a and task.task not in a["tasks"]:
             return f"task {task.task} is not offered for automatic runs on this robot"
-        speed = int(task.params.get("speed_factor", 100))
+        name, speed = _speed(task)
         if speed > a["max_speed"]:
-            return f"speed_factor {speed} is above the lab's limit for automatic runs ({a['max_speed']})"
+            return f"{name} {speed} is above the lab's limit for automatic runs ({a['max_speed']})"
         return ""
 
     def _counts(self) -> dict:
@@ -199,7 +207,8 @@ class EmailApproved:
 
     The arm may move with nobody at it, so the guards of automatic mode that need no policy apply:
 
-    - the order's speed_factor may not exceed `max_speed` (refused at quote time too, never clamped);
+    - the order's speed (a percentage of the device's maximum) may not exceed `max_speed` (refused at quote time
+      too, never clamped);
     - the operator must be on duty and not paused (checked by the agent before the warning and after it);
     - a warning of `warning_s` is shown on the lab PC before the arm is enabled.
 
@@ -216,9 +225,9 @@ class EmailApproved:
 
     def quote_error(self, task) -> str:
         """Why a quote for this task is refused in this mode ('' when it may be quoted)."""
-        speed = int(task.params.get("speed_factor", 100))
+        name, speed = _speed(task)
         if speed > self.max_speed:
-            return f"speed_factor {speed} is above the lab's limit for runs approved by email ({self.max_speed})"
+            return f"{name} {speed} is above the lab's limit for runs approved by email ({self.max_speed})"
         return ""
 
     @staticmethod

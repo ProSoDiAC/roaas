@@ -449,6 +449,9 @@ a fallback (D10).
 
 ## 8. Adding a robot
 
+> **Now (2026-12-14, D41):** [`docs/devices/README.md`](devices/README.md) says how a device plugs in, with the
+> interface as built (`provider/roaas/robots/base.py`). The steps below are the design of 2026-11-25.
+
 1. Create `roaas/robots/<id>/` with a `RobotAdapter`: task types, public limits, `validate`, `estimate`,
    `plan`, `probe`, `execute`, `verify`, `preview`, `check_bounds`.
 2. Add a fake for tests.
