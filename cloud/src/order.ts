@@ -51,7 +51,7 @@ const BASE_UNITS = /^(0|[1-9][0-9]{0,30})$/;
 
 /** Price in base units (decimal string), from pricing.json: base + per_waypoint x waypoints, times the order's
  *  repetitions when the task's formula names them (the CR3A's repeatability); or base + per_second x duration_s
- *  when the task is priced by the second (the Starling 2's sensor_capture). */
+ *  when the task is priced by the second (the Starling 2's field_survey). */
 export function priceFor(pricing: Pricing, task: string, order: any): { amount?: string; error?: string } {
   const p = pricing[task] as Record<string, string> | undefined;
   if (!p || typeof pricing.token !== 'string' || pricing.token.includes('PLACEHOLDER')) return { error: 'prices are not configured' };

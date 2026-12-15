@@ -1,9 +1,9 @@
 {
   "token": "0xf1a4b68b201e9eddef8a054fb6a931b849d18504",
   "deliver_within_sec": 259200,
-  "sensor_capture": {
+  "field_survey": {
     "formula": "base + per_second x duration_s",
-    "base": "50000000",
+    "base": "100000000",
     "per_second": "2000000"
   }
 }

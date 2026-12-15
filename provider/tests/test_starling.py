@@ -1,5 +1,5 @@
-"""The ModalAI Starling 2's sensor_capture (D41): validation, the SSH probe's parsing, a capture on the fake drone, its
-signed episode, its Crow terms and checks (compared with Crow's own code when CROW_REPO is set), and a full job
+"""The ModalAI Starling 2's field_survey (D44): validation, the SSH probe's parsing, a survey flown by the fake drone,
+its signed episode, its Crow terms and checks (compared with Crow's own code when CROW_REPO is set), and a full job
 through the real Worker under `wrangler dev` with ROBOT_ID=modalai_starling_2 (ROAAS_CLOUD_E2E=1).
 """
 import base64
@@ -19,7 +19,8 @@ from roaas.core.packaging import build_delivery
 from roaas.core.tasks import encode_task, parse_task
 from roaas.core.verify import verify_delivery
 from roaas.robots import get_adapter
-from roaas.robots.modalai_starling_2 import fake, link, logdata
+from roaas.robots.modalai_starling_2 import field as F
+from roaas.robots.modalai_starling_2 import link, logdata, mosaic, survey
 from roaas.settlement import crow_checks as cc
 from roaas.settlement import crow_terms as ct
 
@@ -43,109 +44,170 @@ PROBE_TEXT = (
 LIMITS = DRONE.public_limits()
 
 
-def order(duration=20, motion="still", order_id="cap-0001", nonce=NONCE, **extra):
-    raw = encode_task("modalai_starling_2", "sensor_capture", order_id, nonce,
-                      {"duration_s": duration, "motion": motion, **extra}, issued_at_utc="2026-12-15T00:00:00Z")
+def order(height=125, duration=60, order_id="survey-0001", nonce=NONCE, **extra):
+    raw = encode_task("modalai_starling_2", "field_survey", order_id, nonce,
+                      {"height_cm": height, "duration_s": duration, **extra}, issued_at_utc="2026-12-15T00:00:00Z")
     return parse_task(raw)[0]
 
 
 def test_validation_is_strict():
     assert DRONE.validate(order()).ok
-    assert DRONE.validate(order(60, "handheld")).ok
-    for t, word in ((order(9), "duration_s"), (order(61), "duration_s"), (order(motion="flying"), "motion"),
+    assert DRONE.validate(order(100, 40)).ok and DRONE.validate(order(150, 90)).ok
+    for t, word in ((order(99), "height_cm"), (order(151), "height_cm"), (order(duration=39), "duration_s"),
+                    (order(duration=91), "duration_s"), (order(height="125"), "height_cm"),
                     (order(speed_percent=50), "unknown field")):
         v = DRONE.validate(t)
         assert not v.ok and word in " ".join(v.errors), v.errors
-    assert not DRONE.validate(order(), {"max_duration_s": 15}).ok          # the lab's own, tighter limits
-    assert DRONE.telemetry_upper_bytes(order(60)) < 80_000_000 < DRONE.max_telemetry_bytes
+    assert not DRONE.validate(order(), {"max_height_cm": 120}).ok           # the lab's own, tighter limits
+    v = DRONE.validate(order(duration=40), {"max_speed_mm_s": 200})          # no path flies 40 s at 200 mm/s
+    assert not v.ok and "no path over the field" in v.errors[0]
+    assert DRONE.telemetry_upper_bytes(order(150, 90)) < 80_000_000 < DRONE.max_telemetry_bytes
+    assert DRONE.speed_percent(order()) <= 50 and DRONE.speed_percent(order(duration=20)) == 100   # no plan: the most
 
 
 def test_the_probe_reads_the_drones_own_output():
     st = link.parse_probe(PROBE_TEXT)
     assert (st.battery_v, st.battery_percent, st.vio_state, st.vio_features) == (7.17, 55, "OKAY", 11)
     assert st.logger_running is False and st.free_kb == 62914320 and st.problems(LIMITS) == []
-    caps_on = link.parse_probe(PROBE_TEXT.replace("OKAY", "FAILED").replace("55%", "12%"))
+    caps_on = link.parse_probe(PROBE_TEXT.replace("OKAY", "FAILED").replace("55%", "32%"))
     p = " ".join(caps_on.problems(LIMITS))
-    assert "battery at 12%" in p and "VIO is FAILED: remove the lens caps" in p
+    assert "battery at 32%, below 40%" in p and "VIO is FAILED: remove the lens caps" in p
     assert "voxl-px4" in " ".join(link.parse_probe("svc x active\n").problems(LIMITS))
 
 
 def test_the_logger_command():
-    assert link.logger_args(30, "/data/roaas/x") == [
-        "voxl-logger", "-t", "30", "-d", "/data/roaas/x", "-n", "roaas", "-c", "hires_small_color", "-k", "29",
+    assert link.logger_args(150, "/data/roaas/x") == [
+        "voxl-logger", "-t", "150", "-d", "/data/roaas/x", "-n", "roaas", "-c", "hires_small_color", "-k", "149",
         "-c", "tracking", "-k", "59", "-i", "imu_apps", "-v", "qvio", "-f", "vvhub_body_wrt_local"]
 
 
-def test_only_on_site_approval():
-    assert DRONE.unattended is False
+def test_any_approval_mode_but_never_without_the_transmitter():
+    assert DRONE.unattended is True
     from roaas.agent.agent import LabAgent
-    with pytest.raises(ValueError, match="on-site only"):
-        LabAgent(cloud="http://127.0.0.1:9", token="t", robot_info={}, host="127.0.0.1",
-                 approval=approval.EmailApproved(), signer=None, out_dir=Path("."), robot_id="modalai_starling_2")
+    LabAgent(cloud="http://127.0.0.1:9", token="t", robot_info={}, host="127.0.0.1", approval=approval.EmailApproved(),
+             signer=None, out_dir=Path("."), robot_id="modalai_starling_2")
+    assert DRONE.probe("127.0.0.1").ready
+    st = DRONE.probe("127.0.0.1", fake_rc=0)
+    assert not st.ready and "the pilot's transmitter is not connected" in st.reason
+    assert "battery" in DRONE.probe("127.0.0.1", fake_battery=30).reason
 
 
-def capture(tmp, signer, task, **conn):
+def test_the_real_drone_needs_the_drone_extra_on_the_lab_pc(monkeypatch):
+    from roaas.robots.modalai_starling_2 import capture
+
+    class Real:
+        simulator = False
+
+        def px4_state(self):
+            raise AssertionError("not reached: the lab PC is checked first")
+
+    monkeypatch.setattr(capture, "_importable", lambda m: m != "numpy")
+    assert capture.px4_problems(Real(), LIMITS) == [
+        "the lab PC lacks numpy: pip install -e \".[agent,drone]\" in C:\\roaas\\provider"]
+    assert DRONE.probe("127.0.0.1").ready           # the fake drone needs none of them
+
+
+def fly(tmp, signer, task, **conn):
     return DRONE.execute(task, host="127.0.0.1", robot_info=INFO, approval=approval.SimulatorOnly(), signer=signer,
-                         out_dir=tmp, deal=Deal(settlement="manual"), fake_sleep_s=0.05, **conn)
+                         out_dir=tmp, deal=Deal(settlement="manual"), **conn)
 
 
 @pytest.fixture(scope="module")
 def made(signer, tmp_path_factory):
-    task = order(20, "handheld")
-    ep = capture(tmp_path_factory.mktemp("episodes"), signer, task)
+    task = order(125, 60)
+    ep = fly(tmp_path_factory.mktemp("episodes"), signer, task)
     doc, ciphertext = build_delivery(ep.path, telemetry_url=URL, telemetry_file=DRONE.telemetry_file)
     return task, ep, doc, ciphertext
 
 
-def test_a_capture_is_signed_and_verifies(made):
+def test_a_survey_is_signed_and_verifies(made):
     task, ep, doc, ciphertext = made
     assert ep.status == "completed"
     res = DRONE.verify_episode_dir(ep.path, task.raw)
     assert all(r.ok for r in res), [r.line() for r in res if not r.ok]
     m = json.loads((ep.path / "manifest.json").read_text())
-    assert m["recorder"]["simulator"] is True and m["summary"]["all_ok"] and m["summary"]["vio_ok_permille"] == 1000
-    assert m["program"]["thresholds"] == {"min_vio_ok_permille": 900, "still_max_displacement_mm": 150,
-                                          "handheld_min_path_mm": 2000}
-    assert m["stats"]["channels"]["imu_apps"]["samples"] > 15_000 and m["preview"]["samples"] == 600
+    assert m["schema"] == "starling-survey/1" and m["recorder"]["simulator"] is True and m["summary"]["all_ok"]
+    assert m["flight"]["completed"] and m["stats"]["flight"]["modes"] == ["AUTO.LOITER", "OFFBOARD", "AUTO.LAND"]
+    assert m["program"]["plan"] == DRONE.plan(task).as_json() and m["program"]["plan"]["passes"] == 2
+    cov = m["coverage"]
+    assert (cov["nx"], cov["ny"], len(cov["counts"]), cov["unseen"]) == (40, 20, 800, 0) and cov["min"] >= 2
+    pad = m["stats"]["pad"]                                    # the fake's pad; its log keeps yaw to 1 mrad
+    assert (pad["x_mm"], pad["y_mm"], pad["z_mm"]) == (320, -150, 0) and abs(pad["yaw_mdeg"] - 17000) < 60
+    assert m["stats"]["path"]["median_height_aloft_mm"] == pytest.approx(1250, abs=20)
     assert m["stats"]["channels"]["qvio"]["repeated_timestamps"] == 1          # kept the update, not a gap
-    assert m["stats"]["channels"]["qvio"]["samples"] == 601
+    assert len(json.dumps(m)) < 400_000                                        # the delivery holds it twice
     names = tarfile.open(ep.path / "telemetry.tar.gz").getnames()
-    assert "capture/info.json" in names and "capture/etc/modalai/extrinsics.conf" in names
+    assert {"capture/info.json", "capture/etc/modalai/extrinsics.conf", "survey/mavlink.jsonl", "survey/plan.json",
+            "survey/flight.json"} <= set(names)
     assert not any("modem" in n for n in names)                       # network settings never travel
     fp = m["signer"]["pubkey_sha256"]
     r = verify_delivery(doc, expected_order=task.raw, fingerprint=fp, telemetry_ciphertext=ciphertext)
     assert all(x.ok for x in r), [x.line() for x in r if not x.ok]
 
 
+@pytest.mark.skipif(not mosaic.available(), reason="numpy and Pillow not installed")
+def test_the_field_seen_from_above(made):
+    """field.png, made from the fake drone's frames, shows the fake floor where it is: the camera model one way (the
+    fake's frames) and the other (the image) agree."""
+    import io
+    import numpy as np
+    from PIL import Image
+    _, ep, _, _ = made
+    m = json.loads((ep.path / "manifest.json").read_text())
+    assert m["field_image"]["seen_permille"] == 1000 and m["field_image"]["frames_unreadable"] == 0
+    with tarfile.open(ep.path / "telemetry.tar.gz") as tar:
+        img = np.asarray(Image.open(io.BytesIO(tar.extractfile("survey/field.png").read())))
+    assert img.shape == (400, 800)
+    gx, gy = np.meshgrid(500 + (np.arange(800) + 0.5) * 5, -1000 + (np.arange(400) + 0.5) * 5)
+    truth = mosaic.lab_floor()(gx, gy).astype(int)
+    assert (np.abs(img.astype(int) - truth) <= 10).mean() > 0.85
+
+
 def test_the_archive_is_reproducible(made, tmp_path):
     _, ep, _, _ = made
     log = logdata.find_log(next((ep.path / "raw").iterdir()))
-    logdata.pack(log, tmp_path / "again.tar.gz")
+    logdata.pack(log, ep.path / "survey", tmp_path / "again.tar.gz")
     assert (tmp_path / "again.tar.gz").read_bytes() == (ep.path / "telemetry.tar.gz").read_bytes()
 
 
-def test_a_tampered_archive_or_preview_is_caught(made, tmp_path, signer):
+def test_a_tampered_archive_or_manifest_is_caught(made, tmp_path, signer):
     task, ep, _, _ = made
     import shutil
-    bad = tmp_path / "bad"
-    shutil.copytree(ep.path, bad)
-    m = json.loads((bad / "manifest.json").read_text())
-    m["preview"]["x_mm"][5] += 1
     from roaas.core.canonical import canonical
-    body = canonical(m)
-    (bad / "manifest.json").write_bytes(body)
-    (bad / "manifest.sig").write_text(base64.b64encode(signer.sign(body)).decode())
-    assert {r.id for r in DRONE.verify_episode_dir(bad, task.raw) if not r.ok} == {"preview-matches-data"}
+    for what, change, caught in (
+            ("preview", lambda m: m["preview"]["x_mm"].__setitem__(5, m["preview"]["x_mm"][5] + 1), "preview-matches-data"),
+            ("coverage", lambda m: m["coverage"]["counts"].__setitem__(0, 99), "coverage-matches-data"),
+            ("flight", lambda m: m["flight"].__setitem__("reason", "fine"), "flight-is-signed")):
+        bad = tmp_path / what
+        shutil.copytree(ep.path, bad)
+        m = json.loads((bad / "manifest.json").read_text())
+        change(m)
+        body = canonical(m)
+        (bad / "manifest.json").write_bytes(body)
+        (bad / "manifest.sig").write_text(base64.b64encode(signer.sign(body)).decode())
+        assert {r.id for r in DRONE.verify_episode_dir(bad, task.raw) if not r.ok} == {caught}, what
 
 
-def test_the_lab_refuses_what_the_order_did_not_get(signer, tmp_path):
-    ep = capture(tmp_path, signer, order(20, "still"), fake_vio_ok_permille=500)
+def test_the_lab_signs_nothing_it_did_not_fly(signer, tmp_path):
+    ep = fly(tmp_path, signer, order(), fake_vio_ok_permille=500)
     m = json.loads((ep.path / "manifest.json").read_text())
     assert m["summary"]["vio_ok_permille"] == 500 and not m["summary"]["all_ok"]
     assert [c["id"] for c in m["summary"]["checks"] if not c["ok"]] == ["vio-ok"]
     assert not all(r.ok for r in DRONE.verify_episode_dir(ep.path))
+    for conn, why in (({"fake_takeover_s": 8}, "taken over"), ({"fake_vio_lost_s": 8}, "local position lost")):
+        ep = fly(tmp_path, signer, order(), **conn)
+        assert ep.status == "aborted" and why in ep.abort_reason and not (ep.path / "manifest.json").exists()
+        assert json.loads((ep.path / "survey" / "flight.json").read_text())["landed"]
     with pytest.raises(NotReady, match="battery at 10%"):
-        capture(tmp_path, signer, order(20), fake_battery=10)
+        fly(tmp_path, signer, order(), fake_battery=10)
+    with pytest.raises(NotReady, match="transmitter"):
+        fly(tmp_path, signer, order(), fake_rc=0)
+
+
+def test_halt_lands_a_flight():
+    from roaas.robots.modalai_starling_2 import capture
+    assert DRONE.halt() is True and capture.ABORT.is_set()           # nothing flying: at once
+    capture.ABORT.clear()
 
 
 def test_the_terms(made):
@@ -154,8 +216,8 @@ def test_the_terms(made):
     t = ct.template(DRONE, fp, rehearsal=True)
     assert ct.floats_in(t) == []
     assert [c["id"] for c in t["checks"]] == ["format", "order-text", "manifest-signature", "order", "run", "channels",
-                                              "vio-ok", "duration", "preview-bounds", "preview-lengths",
-                                              "preview-time", "hidden"]
+                                              "vio-ok", "flight", "landed", "coverage", "preview-bounds",
+                                              "preview-lengths", "preview-time", "hidden"]
     text = json.dumps(t)
     assert "telemetry.tar.gz" in text and "joint" not in text and "125 Hz" not in text
     scope = ct.scope_for_order(task.raw)
@@ -164,7 +226,8 @@ def test_the_terms(made):
     assert {r.id for r in cc.blocking(rehearsal, cc.evaluate(rehearsal, doc))} == set()
     assert {r.id for r in cc.blocking(production, cc.evaluate(production, doc))} == {"run"}   # a fake drone
     from roaas.cli import default_pricing
-    assert default_pricing(DRONE)["sensor_capture"]["formula"] == "base + per_second x duration_s"
+    assert default_pricing(DRONE)["field_survey"]["formula"] == "base + per_second x duration_s"
+    assert list(default_pricing(DRONE)) == ["token", "deliver_within_sec", "field_survey"]   # sensor_capture: not sold
 
 
 def test_the_drones_catalogue_is_generated():
@@ -180,18 +243,19 @@ def test_the_drones_catalogue_is_generated():
 def variants(made, signer):
     _, _, doc, _ = made
     out = {"good": doc}
-    d = json.loads(doc)
-    d["manifest"]["summary"]["vio_ok_permille"] = 899
-    out["vio-low"] = _resign(d, signer)
-    d = json.loads(doc)
-    d["manifest"]["stats"]["channels"]["tracking"]["samples"] = 3
-    out["too-few-frames"] = _resign(d, signer)
-    d = json.loads(doc)
-    d["manifest"]["preview"]["z_mm"][3] = 9000
-    out["outside-the-space"] = _resign(d, signer)
-    d = json.loads(doc)
-    del d["manifest"]["stats"]["channels"]["imu_apps"]
-    out["channel-missing"] = _resign(d, signer)
+    for name, change in (
+            ("vio-low", lambda m: m["summary"].__setitem__("vio_ok_permille", 899)),
+            ("too-few-frames", lambda m: m["stats"]["channels"]["tracking"].__setitem__("samples", 3)),
+            ("outside-the-space", lambda m: m["preview"]["h_mm"].__setitem__(3, 2500)),
+            ("channel-missing", lambda m: m["stats"]["channels"].pop("imu_apps")),
+            ("taken-over", lambda m: m["flight"].__setitem__("took_over", True)),
+            ("still-armed", lambda m: m["stats"]["flight"].__setitem__("disarmed_at_end", False)),
+            ("too-short", lambda m: m["stats"]["flight"].__setitem__("armed_ms", 9000)),
+            ("a-cell-unseen", lambda m: m["coverage"]["counts"].__setitem__(417, 0)),
+            ("half-the-field", lambda m: m["coverage"].__setitem__("counts", m["coverage"]["counts"][:400]))):
+        d = json.loads(doc)
+        change(d["manifest"])
+        out[name] = _resign(d, signer)
     return out
 
 
@@ -207,7 +271,9 @@ def test_each_drone_check_catches_its_fault(made, signer):
     fp = json.loads(doc)["manifest"]["signer"]["pubkey_sha256"]
     checks = cc.deal_checks(ct.terms_for(ct.template(DRONE, fp, rehearsal=True), ct.scope_for_order(task.raw)))
     want = {"good": set(), "vio-low": {"vio-ok"}, "too-few-frames": {"channels"},
-            "outside-the-space": {"preview-bounds"}, "channel-missing": {"channels"}}
+            "outside-the-space": {"preview-bounds"}, "channel-missing": {"channels"}, "taken-over": {"flight"},
+            "still-armed": {"landed"}, "too-short": {"landed"}, "a-cell-unseen": {"coverage"},
+            "half-the-field": {"coverage"}}
     for name, d in variants(made, signer).items():
         assert {r.id for r in cc.blocking(checks, cc.evaluate(checks, d))} == want[name], name
 
@@ -231,7 +297,7 @@ def test_same_verdicts_as_crows_adjudicator_code(made, signer, tmp_path):
 
 # ---------------------------------------------------------------------- the Worker, as the drone's job API
 PRICING = {"token": "0x00000000000000000000000000000000000000aa", "deliver_within_sec": 86400,
-           "sensor_capture": {"formula": "base + per_second x duration_s", "base": "50000000", "per_second": "2000000"}}
+           "field_survey": {"formula": "base + per_second x duration_s", "base": "100000000", "per_second": "2000000"}}
 
 
 @pytest.fixture(scope="module")
@@ -276,7 +342,7 @@ def test_a_full_job_through_the_drones_job_api(drone_cloud, signer, tmp_path):
     fetch = lambda job: ct.terms_for(ct.template(DRONE, _fp(signer), rehearsal=True), job["scope"])  # noqa: E731
     a = LabAgent(cloud=drone_cloud, token=LAB_TOKEN, robot_info=INFO, host="127.0.0.1",
                  approval=approval.SimulatorOnly(), signer=signer, out_dir=tmp_path, log=lines.append,
-                 fetch_terms=fetch, robot_id="modalai_starling_2", fake_sleep_s=0.05)
+                 fetch_terms=fetch, robot_id="modalai_starling_2")
     threading.Thread(target=a.run, daemon=True).start()
     try:
         t0 = time.time()
@@ -285,17 +351,17 @@ def test_a_full_job_through_the_drones_job_api(drone_cloud, signer, tmp_path):
         st = json.loads(call(drone_cloud, "GET", "/api/status", key=None)[1])
         assert st["robot"] == "modalai_starling_2" and st["accepting"], st
         offers = json.loads(call(drone_cloud, "GET", "/api/offers", key=None)[1])
-        assert [o["id"] for o in offers["offers"]] == ["modalai_starling_2/sensor_capture"]
+        assert [o["id"] for o in offers["offers"]] == ["modalai_starling_2/field_survey"]
 
-        raw = encode_task("modalai_starling_2", "sensor_capture", "drone-e2e-001", "fedcba9876543210fedcba9876543210",
-                          {"duration_s": 30, "motion": "handheld"}, issued_at_utc="2026-12-15T00:00:00Z")
+        raw = encode_task("modalai_starling_2", "field_survey", "drone-e2e-001", "fedcba9876543210fedcba9876543210",
+                          {"height_cm": 125, "duration_s": 60}, issued_at_utc="2026-12-15T00:00:00Z")
         scope = ct.scope_for_order(raw)
         code, body = call(drone_cloud, "POST", "/api/crow/quote", {"buyer": "0x" + "b" * 40, "scope": scope})
         assert code == 200, body
         q = json.loads(body)
-        assert q["price"]["amount"] == "110000000"                    # 50 + 2 x 30 tUSDC
-        bad = ct.scope_for_order(encode_task("modalai_starling_2", "sensor_capture", "drone-e2e-002", "ab" * 16,
-                                             {"duration_s": 90, "motion": "still"}))
+        assert q["price"]["amount"] == "220000000"                    # 100 + 2 x 60 tUSDC
+        bad = ct.scope_for_order(encode_task("modalai_starling_2", "field_survey", "drone-e2e-002", "ab" * 16,
+                                             {"height_cm": 125, "duration_s": 120}))
         code, body = call(drone_cloud, "POST", "/api/crow/quote", {"buyer": "0xb", "scope": bad})
         assert code == 422 and b"duration_s" in body                  # refused by the lab's own rules
 

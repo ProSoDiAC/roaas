@@ -8,7 +8,7 @@ device only through its adapter (D41).
 | Device | Id | State | Its folder |
 | --- | --- | --- | --- |
 | DOBOT CR3A (6-axis arm) | `dobot_cr3a` | In production since 2026-12-09 | [`dobot_cr3a/`](dobot_cr3a/README.md) |
-| ModalAI Starling 2 (indoor drone, VOXL 2 with PX4) | `modalai_starling_2` | `sensor_capture` built and proven on the simulator (D42); not deployed. A flight task: plan | [`modalai_starling_2/`](modalai_starling_2/README.md) |
+| ModalAI Starling 2 (indoor drone, VOXL 2 with PX4) | `modalai_starling_2` | `field_survey` (D44, an automatic flight over a published field) built and flown in PX4's simulator and by the fake drone; staging pair live (D42); not in production, never flown for real | [`modalai_starling_2/`](modalai_starling_2/README.md) |
 
 ## The boundary
 

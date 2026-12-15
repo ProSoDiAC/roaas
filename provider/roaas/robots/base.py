@@ -45,8 +45,9 @@ class RobotAdapter(Protocol):
     # with nobody at the device (approval by email or automatic) is a percentage too
     speed_name: str                  # the order's parameter, e.g. "speed_factor"
 
-    # may the device run with nobody at it (approval by email, D35, or automatic, D27)? False for a device whose rules
-    # need a person in control during every run (a drone: its remote pilot). The lab agent then takes on-site only.
+    # may the lab PC approve its runs by email (D35) or automatically (D27)? False: on-site only (the operator types
+    # ENABLE). A device that needs a person in control can still say True if its probe refuses without that person's
+    # own control (the Starling 2: no flight unless the pilot's transmitter is connected, D44).
     unattended: bool
 
     # ---- pure

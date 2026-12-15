@@ -1,12 +1,14 @@
-# The drone's lab PC: the CR3A's mini PC (D42)
+# The drone's lab PC: the CR3A's mini PC (D42, D44)
 
 The ModalAI Starling 2's lab agent runs on the same Windows mini PC as the DOBOT CR3A's, as a **second agent**, with
 its own lab token, job API, signing key and episodes. Both reach their device on their own network: the CR3A over the
 Ethernet cable (192.168.5.x), the drone over the Wi-Fi the mini PC already uses (Stack4Things). The drone is reached
-only over SSH with this Windows user's key; the agent never talks to PX4 and never arms it.
+over SSH with this Windows user's key (probe, logger, files) and over MAVLink, UDP port 14550 (PX4: its state, and the
+flight). The agent flies the drone only for a funded and approved `field_survey`, and only while the pilot's
+transmitter is connected.
 
 Everything below runs in PowerShell, as the Windows user that runs the agents, with the drone on and its propellers
-off. Replace `192.168.44.124` if the drone's address changed; better, ask the network's administrator to reserve it
+off (nothing below flies). Replace `192.168.44.124` if the drone's address changed; better, ask the network's administrator to reserve it
 (the drone takes its address by DHCP, and runs no mDNS, so it has no name on the network).
 
 ## 1. SSH from the mini PC to the drone
@@ -42,11 +44,17 @@ When no CR3A job is running:
 ```powershell
 git -C C:\roaas pull
 cd C:\roaas\provider
+# the drone's extra: pymavlink (MAVLink), numpy and Pillow (the field's image); once, and after a pull that changes it
+.\.venv\Scripts\python.exe -m pip install -e ".[agent,drone]"
 .\.venv\Scripts\python.exe -m roaas.cli probe --robot modalai_starling_2 --host 192.168.44.124 --connection "ssh_key=$HOME\.ssh\roaas_starling_ed25519"
 ```
 
-It reads only: the camera, IMU, VIO and vision-hub services, whether `voxl-logger` runs, free space, battery and VIO. It
-ends with `"ready": true`; otherwise `reason` says why (VIO not OKAY: the lens caps are on, or the room is dark).
+It reads only. Over SSH: the camera, IMU, VIO and vision-hub services, whether `voxl-logger` runs, free space, battery
+and VIO. Over MAVLink, listening (it sends only the lab PC's heartbeat, which tells the drone where to answer): PX4's
+heartbeat, armed or not, on the ground, local position, battery, the pilot's transmitter, PX4's pre-arm checks. It ends
+with `"ready": true`; otherwise `reason` says why: VIO not OKAY (the lens caps are on, or the room is dark), "the
+pilot's transmitter is not connected" (switch it on), "PX4 not reachable over MAVLink" (the Windows firewall, or the
+drone's `voxl-mavlink-server`).
 
 ## 3. The second agent (once the drone's job API exists)
 
@@ -66,8 +74,13 @@ stay as they are, and each agent refuses to start twice but not beside the other
   modalai_starling_2 --fingerprint ...`);
 - writes `C:\roaas\starling_info.json` (the drone's description in every manifest) if it is missing;
 - keeps its episodes in `C:\roaas\episodes-starling`;
-- takes **on-site approval only**: a funded capture waits in its window for `ENABLE <code>`, typed by someone at the
-  drone after checking propellers off, lens caps off, the room lit and nobody in the cameras' view;
-- shows "not ready" while the drone is off or its battery is low, and then gets no quotes: nothing else to do.
+- takes its approval mode from `C:\roaas\approval-mode-modalai_starling_2.txt` (`on-site` or `email`; no file: on-site).
+  On-site: a funded flight waits in its window for `ENABLE <code>`, typed after checking that the pilot holds the
+  transmitter, propellers and guards are on, lens caps off, the field clear and the drone on its pad facing the mark.
+  Email (D35): no ENABLE; a flight approved from the email takes off after a 10 s warning;
+- in both modes, flies **only while the pilot's transmitter is connected**: with it off the agent is "not ready", gets
+  no quotes and starts no flight. Switching the transmitter off is the pilot's way to stop new flights;
+- shows "not ready" while the drone is off, its battery is below 40 % or it is not on the ground, and then gets no
+  quotes: nothing else to do.
 
-`C:\roaas\approval-mode.txt` is the CR3A's only; the drone ignores it.
+`C:\roaas\approval-mode.txt` is the CR3A's only; each agent reads its own file.

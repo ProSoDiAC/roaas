@@ -1,7 +1,7 @@
 {
   "deliverable": {
     "kind": "dataset",
-    "description": "REHEARSAL ONLY, NOT A REAL DEAL: a run on the robot's simulator. One recorded run of a ModalAI Starling 2 robot (task {{task}}), made after this order and delivered as one JSON document, roaas-episode/1. The order is the buyer's: nonce {{nonce}}, order SHA-256 {{orderSha256}}, carried byte for byte in order_text. The document holds the lab's manifest twice, as the exact text the lab's key signed (manifest_text, ECDSA P-256, signature in manifest_sig, key in pubkey_spki_b64) and as the same object (manifest), which names this order, a completed run on the simulator, motors off, every sensor channel recorded with enough samples and no gap, VIO OK for most of the capture, and a preview of the VIO path as integer series (time in ms, position in mm, yaw in millidegrees, tracked features, VIO OK) inside the lab's published envelope. The full camera, IMU and VIO telemetry (telemetry.tar.gz, its SHA-256 in the signed manifest) is linked from full_telemetry, encrypted; its key is in this document, so the buyer can read it once the deal is released. The signer key's fingerprint is given to the buyer separately.",
+    "description": "REHEARSAL ONLY, NOT A REAL DEAL: a run on the robot's simulator. One recorded run of a ModalAI Starling 2 robot (task {{task}}), made after this order and delivered as one JSON document, roaas-episode/1. The order is the buyer's: nonce {{nonce}}, order SHA-256 {{orderSha256}}, carried byte for byte in order_text. The document holds the lab's manifest twice, as the exact text the lab's key signed (manifest_text, ECDSA P-256, signature in manifest_sig, key in pubkey_spki_b64) and as the same object (manifest), which names this order, a completed run on the simulator, an automatic flight over the published field, completed, landed and disarmed, never taken over and with no failsafe; every 10 cm cell of the field seen by the calibrated tracking camera (the coverage grid); every sensor channel recorded with enough samples and no gap, VIO OK for most of the flight; and a preview of the path in the pad's frame as integer series (time in ms, position and height in mm, yaw in millidegrees, tracked features, VIO OK) inside the lab's published envelope. The full camera, IMU, VIO and flight telemetry (telemetry.tar.gz, its SHA-256 in the signed manifest) is linked from full_telemetry, encrypted; its key is in this document, so the buyer can read it once the deal is released. The signer key's fingerprint is given to the buyer separately.",
     "format": "application/json"
   },
   "checks": [
@@ -205,7 +205,7 @@
             ],
             "properties": {
               "schema": {
-                "const": "starling-capture/1"
+                "const": "starling-survey/1"
               },
               "status": {
                 "const": "completed"
@@ -311,8 +311,8 @@
                         "properties": {
                           "samples": {
                             "type": "integer",
-                            "minimum": 8,
-                            "maximum": 106
+                            "minimum": 6,
+                            "maximum": 64
                           }
                         }
                       },
@@ -324,8 +324,8 @@
                         "properties": {
                           "samples": {
                             "type": "integer",
-                            "minimum": 4,
-                            "maximum": 58
+                            "minimum": 16,
+                            "maximum": 146
                           }
                         }
                       },
@@ -337,8 +337,8 @@
                         "properties": {
                           "samples": {
                             "type": "integer",
-                            "minimum": 8000,
-                            "maximum": 96010
+                            "minimum": 32000,
+                            "maximum": 272510
                           }
                         }
                       },
@@ -350,8 +350,8 @@
                         "properties": {
                           "samples": {
                             "type": "integer",
-                            "minimum": 242,
-                            "maximum": 2918
+                            "minimum": 969,
+                            "maximum": 8267
                           }
                         }
                       },
@@ -363,8 +363,8 @@
                         "properties": {
                           "samples": {
                             "type": "integer",
-                            "minimum": 242,
-                            "maximum": 2918
+                            "minimum": 969,
+                            "maximum": 8267
                           }
                         }
                       }
@@ -412,7 +412,55 @@
       }
     },
     {
-      "id": "duration",
+      "id": "flight",
+      "type": "json_schema",
+      "required": true,
+      "schema": {
+        "type": "object",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "type": "object",
+            "required": [
+              "flight"
+            ],
+            "properties": {
+              "flight": {
+                "type": "object",
+                "required": [
+                  "completed",
+                  "took_over",
+                  "failsafe",
+                  "landed",
+                  "disarmed"
+                ],
+                "properties": {
+                  "completed": {
+                    "const": true
+                  },
+                  "took_over": {
+                    "const": false
+                  },
+                  "failsafe": {
+                    "const": false
+                  },
+                  "landed": {
+                    "const": true
+                  },
+                  "disarmed": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "landed",
       "type": "json_schema",
       "required": true,
       "schema": {
@@ -430,13 +478,103 @@
               "stats": {
                 "type": "object",
                 "required": [
-                  "duration_ms"
+                  "flight"
                 ],
                 "properties": {
-                  "duration_ms": {
-                    "type": "integer",
-                    "minimum": 9000,
-                    "maximum": 65000
+                  "flight": {
+                    "type": "object",
+                    "required": [
+                      "armed",
+                      "armed_ms",
+                      "landed_at_end",
+                      "disarmed_at_end",
+                      "failsafe_messages"
+                    ],
+                    "properties": {
+                      "armed": {
+                        "const": true
+                      },
+                      "armed_ms": {
+                        "type": "integer",
+                        "minimum": 28000,
+                        "maximum": 155000
+                      },
+                      "landed_at_end": {
+                        "const": true
+                      },
+                      "disarmed_at_end": {
+                        "const": true
+                      },
+                      "failsafe_messages": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "coverage",
+      "type": "json_schema",
+      "required": true,
+      "schema": {
+        "type": "object",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "type": "object",
+            "required": [
+              "coverage"
+            ],
+            "properties": {
+              "coverage": {
+                "type": "object",
+                "required": [
+                  "cell_mm",
+                  "field_mm",
+                  "nx",
+                  "ny",
+                  "counts"
+                ],
+                "properties": {
+                  "cell_mm": {
+                    "const": 100
+                  },
+                  "field_mm": {
+                    "const": [
+                      [
+                        500,
+                        4500
+                      ],
+                      [
+                        -1000,
+                        1000
+                      ]
+                    ]
+                  },
+                  "nx": {
+                    "const": 40
+                  },
+                  "ny": {
+                    "const": 20
+                  },
+                  "counts": {
+                    "type": "array",
+                    "minItems": 800,
+                    "maxItems": 800,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    }
                   }
                 }
               }
@@ -467,7 +605,7 @@
                   "t_ms",
                   "x_mm",
                   "y_mm",
-                  "z_mm",
+                  "h_mm",
                   "yaw_mdeg",
                   "features",
                   "vio_ok"
@@ -475,36 +613,36 @@
                 "properties": {
                   "t_ms": {
                     "type": "array",
-                    "minItems": 240,
-                    "maxItems": 2700,
+                    "minItems": 960,
+                    "maxItems": 8175,
                     "items": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 65000
+                      "maximum": 218000
                     }
                   },
                   "x_mm": {
                     "type": "array",
                     "items": {
                       "type": "integer",
-                      "minimum": -15000,
-                      "maximum": 15000
+                      "minimum": -500,
+                      "maximum": 5000
                     }
                   },
                   "y_mm": {
                     "type": "array",
                     "items": {
                       "type": "integer",
-                      "minimum": -15000,
-                      "maximum": 15000
+                      "minimum": -1500,
+                      "maximum": 1500
                     }
                   },
-                  "z_mm": {
+                  "h_mm": {
                     "type": "array",
                     "items": {
                       "type": "integer",
-                      "minimum": -5000,
-                      "maximum": 5000
+                      "minimum": -300,
+                      "maximum": 2000
                     }
                   },
                   "yaw_mdeg": {
@@ -553,7 +691,7 @@
           "pointer": "/manifest/preview/y_mm"
         },
         {
-          "pointer": "/manifest/preview/z_mm"
+          "pointer": "/manifest/preview/h_mm"
         },
         {
           "pointer": "/manifest/preview/yaw_mdeg"

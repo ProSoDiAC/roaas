@@ -27,11 +27,11 @@ runs approved by email (75), a price anywhere from 80 % to 120 % of the list pri
 window (options.deliverWithinSec, as in Rafa's test). Only orders the lab's own validation accepts are drawn, as a
 buyer that asks /api/validate first would send.
 
-`--robot modalai_starling_2` (D42) runs the same deal with the fake Starling 2 through the drone's staging pair
+`--robot modalai_starling_2` (D42, D44) runs the same deal with the fake Starling 2 through the drone's staging pair
 (roaas-starling-staging, roaas-seller-starling-staging; secrets in ~/dev/roaas/secrets/starling-staging.json): the
-order is a sensor_capture (30 s, carried by hand; `out-of-limits` asks for 90 s; `--order random` draws 10 to 60 s,
-still or by hand), proposed one tUSDC below the list price. The drone takes no approval by email (D41): its agent runs
-here as the simulator's, so `--approval simulator` is implied.
+order is a field_survey (60 s at 1.25 m, flown by the fake drone in virtual time; `out-of-limits` asks for 120 s;
+`--order random` draws 1.00 to 1.50 m and 40 to 90 s), proposed one tUSDC below the list price. Its agent runs as the
+simulator's unless `--approval email` is given (the drone takes email approval since D44).
 
 Expected endings: `ok` is Released at the proposed price; `out-of-limits` (J1 = 25 deg), `decline` and `agent-off`
 get no offer. `agent-off` shows the gap of D33: a proposal that arrives while the agent is off gets no offer. With
@@ -81,18 +81,18 @@ DRONE_PRICING = json.loads((REPO / "crow" / "devices" / DRONE / "pricing.json").
 
 
 def drone_order(rng, case, random_draw):
-    """A sensor_capture order, its list price and its description."""
-    p = DRONE_PRICING["sensor_capture"]
+    """A field_survey order, its list price and its description."""
+    p = DRONE_PRICING["field_survey"]
     if random_draw:
-        duration, motion = rng.randint(10, 60), rng.choice(("still", "handheld"))
+        height, duration = rng.randint(100, 150), rng.randint(40, 90)
     else:
-        duration, motion = (90 if case == "out-of-limits" else 30), "handheld"
+        height, duration = 125, (120 if case == "out-of-limits" else 60)
     now = datetime.now(timezone.utc)
-    order = encode_task(DRONE, "sensor_capture", f"staging-{now:%Y%m%dT%H%M%S}-{rng.randint(0, 9999):04d}",
-                        secrets.token_hex(16), {"duration_s": duration, "motion": motion},
+    order = encode_task(DRONE, "field_survey", f"staging-{now:%Y%m%dT%H%M%S}-{rng.randint(0, 9999):04d}",
+                        secrets.token_hex(16), {"height_cm": height, "duration_s": duration},
                         issued_at_utc=f"{now:%Y-%m-%dT%H:%M:%SZ}")
     list_price = int(p["base"]) + int(p["per_second"]) * duration
-    return order, list_price, f"sensor_capture {duration} s {motion}, list {list_price / 1e6:g} tUSDC"
+    return order, list_price, f"field_survey {duration} s at {height / 100:.2f} m, list {list_price / 1e6:g} tUSDC"
 
 
 def random_order(rng, task_type, max_recording_s):
@@ -223,9 +223,8 @@ def main():
     drone = a.robot == DRONE
     if drone:
         API, SELLER = DRONE_API, DRONE_SELLER
-        if a.approval == "email" and "--approval" in sys.argv:
-            sys.exit("[e2e] the drone takes no approval by email (D41)")
-        a.approval = "simulator"
+        if "--approval" not in sys.argv:
+            a.approval = "simulator"
     a.secrets = a.secrets or str(Path.home() / "dev" / "roaas" / "secrets" /
                                  ("starling-staging.json" if drone else "staging.json"))
     if not drone:
@@ -269,8 +268,9 @@ def main():
             (work / "drone_info.json").write_text(json.dumps({"model": "ModalAI Starling 2 (fake, staging)"}))
             procs.append(subprocess.Popen(
                 [sys.executable, "-m", "roaas.cli", "agent", "--cloud", API, "--robot", DRONE,
-                 "--robot-info", str(work / "drone_info.json"), "--connection", "fake_sleep_s=5", "--keys-dir", a.keys,
-                 "--out", str(work / "episodes"), "--crow-operators", OPS],
+                 "--robot-info", str(work / "drone_info.json"), "--keys-dir", a.keys,
+                 "--out", str(work / "episodes"), "--crow-operators", OPS,
+                 *(["--approval", "email"] if a.approval == "email" else [])],
                 cwd=work, stdin=subprocess.DEVNULL, stdout=open(agent_log, "w"), stderr=subprocess.STDOUT,
                 env={**env_py, "ROAAS_LAB_TOKEN": lab_token}))
             if not wait_in(agent_log, "connected to", 30):

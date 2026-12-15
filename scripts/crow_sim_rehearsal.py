@@ -12,8 +12,9 @@ Usage, from the roaas repository:
 
 With --proposal (D30) the buyer proposes 1 tUSD below the list price and a 4-day window: the first quote is refused,
 the operator accepts through the email's one-time link (read from the Worker's log), and the second quote is offered
-at the proposed price. With --robot modalai_starling_2 the device is the fake Starling 2 (a 20 s sensor_capture,
-carried by hand), priced by the second, and the Worker runs with ROBOT_ID=modalai_starling_2 (D41).
+at the proposed price. With --robot modalai_starling_2 the device is the fake Starling 2 (a 40 s field_survey at
+1.25 m, flown by the fake drone in virtual time), priced by the second, and the Worker runs with
+ROBOT_ID=modalai_starling_2 (D41, D44).
 Needs: Node >= 22.18 with corepack (pnpm 12.16.1), `npm install` in cloud/, Python with cryptography + websockets.
 Logs of every process stay in the work dir (sim.log, worker.log, fake.log, agent.log, adapter.log, buyer-*.out).
 """
@@ -46,9 +47,9 @@ OPS = "http://127.0.0.1:8787,http://127.0.0.1:8788"
 PRICING = {"token": "tUSD", "deliver_within_sec": 86400,
            "joint_waypoints": {"formula": "base + per_waypoint x waypoints", "base": "20000000", "per_waypoint": "1000000"},
            "repeatability": {"formula": "x", "base": "30000000", "per_waypoint": "1000000"}}
-if DRONE:                                               # 20 + 1 x 20 s = 40 tUSD
+if DRONE:                                               # 20 + 0.5 x 40 s = 40 tUSD
     PRICING = {"token": "tUSD", "deliver_within_sec": 86400,
-               "sensor_capture": {"formula": "base + per_second x duration_s", "base": "20000000", "per_second": "1000000"}}
+               "field_survey": {"formula": "base + per_second x duration_s", "base": "20000000", "per_second": "500000"}}
 procs = []
 
 
@@ -134,7 +135,7 @@ try:
 
     if DRONE:
         (WORK / "drone_info.json").write_text(json.dumps({"model": "ModalAI Starling 2 (fake)"}))
-        device = ["--robot", ROBOT, "--robot-info", str(WORK / "drone_info.json"), "--connection", "fake_sleep_s=3"]
+        device = ["--robot", ROBOT, "--robot-info", str(WORK / "drone_info.json")]
     else:
         device = ["--robot-info", str(KIT / "lab_limits_cr3a.json"), "--dashboard-port", "39997", "--feedback-port", "39002"]
     start("agent", [str(PY), "-m", "roaas.cli", "agent", "--cloud", "http://127.0.0.1:8799", *device,
@@ -161,8 +162,8 @@ try:
                 raise SystemExit(f"quote without a valid credential answered {e.code}, not 401")
     print("[e2e] quotes without a valid credential: 401")
 
-    what = ("'modalai_starling_2','sensor_capture','sim-deal-001','5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a',"
-            "{'duration_s':20,'motion':'handheld'}," if DRONE else
+    what = ("'modalai_starling_2','field_survey','sim-deal-001','5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a',"
+            "{'height_cm':125,'duration_s':40}," if DRONE else
             "'dobot_cr3a','joint_waypoints','sim-deal-001','5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a',"
             "{'speed_factor':100,'waypoints':[[5,-5,10,10,-10,20],[-5,5,-10,-10,10,-20]]},")
     order = subprocess.run([str(PY), "-c", "from roaas.core.tasks import encode_task; import sys; sys.stdout.write("

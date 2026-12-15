@@ -21,15 +21,16 @@ against deterministic checks; the payment is released only if they pass.
 
 - **Devices (D41):** the service knows a device only through its adapter (`provider/roaas/robots/base.py`); each
   device has `docs/devices/<id>/` and `scripts/devices/<id>/`. The CR3A is in production. The **ModalAI Starling 2**
-  drone has its first task built, `sensor_capture` (D42: motors off, `voxl-logger` over SSH, signed; proven with a fake
-  drone on the local Worker and Crow's simulator, and with one real 15 s capture from the Mac; not deployed; its
-  staging pair `roaas-starling-staging` + `roaas-seller-starling-staging` is deployed, run 49552286261, and its first
-  deal with the fake drone was Released on Sepolia), and a flight task as a plan
-  (`docs/devices/modalai_starling_2/README.md`). It takes on-site approval only (`unattended = False`). One Worker per
-  device by `ROBOT_ID` (`cloud/src/devices.ts`; the drone's Crow files in `crow/devices/modalai_starling_2/`).
+  drone sells a flight, `field_survey` (D44: a fixed 4 × 2 m field of the lab, `height_cm` + `duration_s`, automatic
+  flight over MAVLink from the lab PC, the logger over SSH, a signed coverage grid and top-down image; every approval
+  mode, never without the pilot's transmitter, `unattended = True`). Proven on PX4's simulator on the Mac and with the
+  fake drone (simulated PX4); **the drone has not flown yet**. `sensor_capture` (D42) is its base, no longer sold. Its
+  staging pair `roaas-starling-staging` + `roaas-seller-starling-staging` is deployed (run 49552286261; still with
+  D42's template until redeployed). One Worker per device by `ROBOT_ID` (`cloud/src/devices.ts`; the drone's Crow
+  files in `crow/devices/modalai_starling_2/`).
   `tests/test_devices.py` keeps device code out of the service.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D43);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D44);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-09)
@@ -88,10 +89,12 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
    steps); `prepare.mts` then adds `disclosure: "public"` by itself (D43): check `prepared.json` says so.
 5. **Before a run with nobody at the arm:** D27's list.
 6. **Agent:**
-   - the drone (D42): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:
-     its SSH key on the drone, done by the user; the root password stays the default, the user's choice); then
-     production (the mini PC's drone signing key, its terms, a deploy workflow for `roaas-starling`, its lab token);
-     the flight task later (the drone has not flown yet);
+   - the drone (D42, D44): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:
+     its SSH key on the drone, done by the user; the root password stays the default, the user's choice; the `drone`
+     extra to install). `field_survey`: staging redeploy and a fake-drone deal; on site, the field and pad marked, the
+     camera model checked on the floor tiles, PX4's geofence and offboard-loss parameters (the user's yes), MAVLink
+     from the mini PC only, the first flight with the pilot; then production (the mini PC's drone signing key, its
+     terms, a deploy workflow for `roaas-starling`, its lab token);
    - refine `RECORDING_OVERHEAD_S` (15 s, interim, D26) from the pilot's telemetry once the user copies it;
    - phase 7 docs.
 7. **January 2027:** notifications other than email for what needs the operator.

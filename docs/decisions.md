@@ -872,4 +872,48 @@ ModalAI Starling 2 records its sensors, and a flight task comes later on the sam
 - **Later, if wanted:** private deals would need the job API to read sealed terms, which takes a party's ReadToken
   (the selling key lives only in the seller Worker), or the seller Worker to pass the order to our start call.
 
+**D44. The drone sells a flight: `field_survey`, "the current state of the whole field".** The user, 2026-12-15:
+a still recording sells the data of a drone standing still, which makes no sense; the buyer buys a flight and the
+sensor data of that flight, as one would buy "the current state of the whole field" from a large drone above a
+well-defined potato field. `sensor_capture` (D42) is no longer sold; its logger, copy, analysis, signature and delivery
+are the base of the flight. Details: `docs/devices/modalai_starling_2/README.md`.
+
+- **The field:** a fixed rectangle of the lab's floor, kept clear, published in the catalogue; not the whole lab, since
+  the drone has no depth sensor and cannot see obstacles. 4 × 2 m (800 cells of 10 cm) in the middle of the open floor,
+  the flight space 0.5 m wider and up to 2 m, take-off from a marked pad 0.5 m before the field (the user's OK for now;
+  to mark on site). Coordinates are the pad's: the flight takes them from PX4's position and heading on the pad just
+  before arming, the analysis from the log's first second, so VIO's origin does not matter.
+- **The order:** `height_cm` (100 to 150) and `duration_s` (40 to 90, seconds in the air). The path is the lab's:
+  parallel passes along the field, the most (up to 4) whose speed, set so the flight lasts the ordered time, stays
+  within 150 to 500 mm/s and lets the tracking camera (forward and 50° down, fisheye, calibrated) see every cell at
+  least twice by prediction. The flight-time model matched PX4's simulator within 1 s.
+- **Price** (example values, the user: "base + durata"): `base + per_second × duration_s`, 100 tUSDC + 2 per second,
+  so 180 to 280 tUSDC.
+- **Automatic, also without ENABLE (the user),** but never without the pilot: the adapter says `unattended = True`, so
+  the drone takes the lab PC's approval modes (on-site, email, automatic) as the CR3A, which changes D41's on-site only
+  for the drone; and no mode flies unless the pilot's RC transmitter is connected (the probe and the flight both check
+  it), as the CR3A's controller. The pilot can take over at any moment. The safety office agrees to the flights (the
+  user, 2026-12-15).
+- **How:** MAVLink from the lab PC (`flight.py`, pymavlink, with the lab PC's own heartbeat): setpoints in OFFBOARD,
+  arm, the waypoints, AUTO.LAND, PX4's own disarm. It changes no parameter and never fights the pilot: if the mode
+  leaves OFFBOARD without the lab asking, it stops commanding and records until the drone is down and disarmed. Every
+  fault (Ctrl+C, VIO lost, battery below 25 %, transmitter lost, outside the space, a waypoint not reached, too long)
+  holds, then lands. A flight that did not complete is kept unsigned and nothing is delivered.
+- **The delivery** (`starling-survey/1`): the logger's channels (colour every 5 s, tracking every 2 s, IMU, VIO, pose),
+  PX4's MAVLink messages with the lab's commands, the plan, the outcome, and `field.png`: a top-down image of the
+  field at 5 mm per pixel from the tracking frames, their poses and the calibration (signed by its SHA-256, not checked
+  by Crow). At most about 78 MB.
+- **Crow's checks** (14: the service's eight and six of the drone): `channels`, `vio-ok`, `flight` (completed, not
+  taken over, no failsafe, landed, disarmed), `landed` (from PX4's own messages), `coverage` (exactly 800 cells, each
+  seen), `preview-bounds` (the path inside the flight space). What depends on the order (height, waypoints, a flight
+  as long as ordered) the lab checks and signs in its 16 checks; a buyer recomputes the grid, the summary and the image
+  from the archive. One Crow template per device, so the drone sells only `field_survey`.
+- **Tested** against PX4 v1.14.3's simulator (SITL with SIH) on the Mac: the plan flown from a pad frame, Ctrl+C
+  half-way, a take-over from a second MAVLink link. The fake drone flies a simulated PX4 in virtual time over a
+  synthetic floor, with faults on demand; its surveys pass Crow's own check code, and the image rebuilt from its frames
+  matches the floor. The lab PC needs the `drone` extra (pymavlink, numpy, Pillow): without it the real drone is "not
+  ready".
+- **The network:** MAVLink has no authentication; once the flight works it is accepted from the mini PC only (the
+  user).
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

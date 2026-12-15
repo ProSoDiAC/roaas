@@ -90,7 +90,7 @@ day.
 - **The live log:** Actions → **Staging log** → Run workflow (Worker, minutes); start it, wait a minute, then run a
   test. It prints each request's outcome and the Worker's own log lines (public: staging only).
 
-## The drone's staging pair (D42)
+## The drone's staging pair (D42, D44)
 
 The ModalAI Starling 2 has its own pair, beside the CR3A's: the job API `roaas-starling-staging`
 (`staging/starling/wrangler.jsonc`, ROBOT_ID modalai_starling_2) and the seller Worker `roaas-seller-starling-staging`
@@ -102,9 +102,14 @@ STARLING_STAGING_ADAPTER_KEY, _LAB_TOKEN, _QUOTE_CREDENTIALS, _INBOX_APPROVERS, 
 
 ```
 provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2            # ok: Released at list - 1 tUSDC
-provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2 --case out-of-limits   # 90 s: no offer
+provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2 --case out-of-limits   # 120 s: no offer
 provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2 --order random
+provider/.venv/bin/python scripts/staging_e2e.py --robot modalai_starling_2 --approval email      # as the CR3A (D35)
 ```
 
-The fake drone runs inside the agent on this computer; the drone takes no approval by email (D41), so its agent runs as
-the simulator's and the operator's step is only the request's approval through the job API, as for the CR3A.
+The order is a `field_survey` (1.25 m, 60 s; `--order random` draws 100 to 150 cm and 40 to 90 s). The fake drone runs
+inside the agent on this computer and flies its simulated PX4 in virtual time, so a flight takes a few seconds; its
+transmitter is always "connected". Its agent runs as the simulator's unless `--approval email` is given (the drone
+takes every approval mode since D44, never without the pilot's transmitter); the operator's step is the request's
+approval through the job API, as for the CR3A. The pair needs a redeploy ("Staging drone") whenever the drone's Crow
+checks change, so that its seller Worker offers the new template.

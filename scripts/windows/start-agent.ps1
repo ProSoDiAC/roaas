@@ -8,10 +8,11 @@
 # Started at logon by the shortcut that install-autostart.ps1 puts in the Startup folder, or by hand:
 #   powershell -NoExit -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\start-agent.ps1
 #
-# The ModalAI Starling 2 (D42) runs as a second agent on the same PC, beside the CR3A's: -Robot modalai_starling_2.
+# The ModalAI Starling 2 (D42, D44) runs as a second agent on the same PC, beside the CR3A's: -Robot modalai_starling_2.
 # Its own token (save-lab-token.ps1 -Robot modalai_starling_2), job API, signing key (C:\roaas\keys-starling),
-# episodes, and the drone reached over SSH with this user's key (~\.ssh\roaas_starling_ed25519). On-site approval only:
-# every capture waits for ENABLE <code> typed in its window, with someone at the drone.
+# episodes, and the drone reached over SSH with this user's key (~\.ssh\roaas_starling_ed25519) and over MAVLink (UDP
+# 14550). It sells a flight. Its own mode file, C:\roaas\approval-mode-modalai_starling_2.txt (on-site or email, default
+# on-site); in either mode no flight starts unless the pilot's transmitter is connected (the agent checks it).
 
 param(
     [ValidateSet('dobot_cr3a', 'modalai_starling_2')][string]$Robot = 'dobot_cr3a',
@@ -22,7 +23,7 @@ param(
     [string]$SshKey = (Join-Path $HOME '.ssh\roaas_starling_ed25519'),
     [int]$WaitSeconds = 0,                  # at logon: give the Wi-Fi and the controller time to come up
     [ValidateSet('', 'on-site', 'email')][string]$Approval = '',
-    [string]$ModeFile = 'C:\roaas\approval-mode.txt'
+    [string]$ModeFile = ''
 )
 
 $drone = $Robot -eq 'modalai_starling_2'
@@ -32,11 +33,6 @@ if ($drone) {
     if (-not $PSBoundParameters.ContainsKey('RobotHost')) { $RobotHost = '192.168.44.124' }
     if (-not $PSBoundParameters.ContainsKey('KeysDir')) { $KeysDir = 'C:\roaas\keys-starling' }
     if (-not $PSBoundParameters.ContainsKey('Out')) { $Out = 'C:\roaas\episodes-starling' }
-    if ($Approval -and $Approval -ne 'on-site') {
-        Write-Host 'The drone takes on-site approval only (D41): someone is at the drone for every capture.' -ForegroundColor Red
-        return
-    }
-    $Approval = 'on-site'
     if (-not (Test-Path $SshKey)) {
         Write-Host "No SSH key for the drone at $SshKey (docs/devices/modalai_starling_2/minipc.md)." -ForegroundColor Red
         return
@@ -47,6 +43,7 @@ if ($drone) {
         Write-Host "Wrote $RobotInfo (the drone's description in every manifest)."
     }
 }
+if (-not $ModeFile) { $ModeFile = if ($drone) { 'C:\roaas\approval-mode-modalai_starling_2.txt' } else { 'C:\roaas\approval-mode.txt' } }
 if (-not $Approval) {
     $Approval = if (Test-Path $ModeFile) { (Get-Content $ModeFile -TotalCount 1).Trim().ToLower() } else { 'on-site' }
     if ($Approval -notin @('on-site', 'email')) {
@@ -76,9 +73,14 @@ if ($WaitSeconds -gt 0) {
     Start-Sleep -Seconds $WaitSeconds
 }
 Write-Host ''
-if ($drone) {
-    Write-Host "ROaaS DRONE agent ($RobotHost), on-site approval. A funded capture waits here for ENABLE <code>:" -ForegroundColor Cyan
-    Write-Host 'before typing it, propellers OFF, lens caps OFF, someone at the drone. No motor ever turns.' -ForegroundColor Cyan
+if ($drone -and $Approval -eq 'email') {
+    Write-Host "ROaaS DRONE agent ($RobotHost), APPROVAL BY EMAIL: no ENABLE. A flight you approve from the email takes off" -ForegroundColor Cyan
+    Write-Host 'by itself after a 10 s warning, only if the pilot''s transmitter is connected. The pilot stays at the drone,' -ForegroundColor Cyan
+    Write-Host 'transmitter in hand, while the agent is on duty: switching the transmitter off stops new flights.' -ForegroundColor Cyan
+} elseif ($drone) {
+    Write-Host "ROaaS DRONE agent ($RobotHost), on-site approval. A funded flight waits here for ENABLE <code>:" -ForegroundColor Cyan
+    Write-Host 'before typing it: the pilot holds the transmitter, propellers and guards ON, lens caps OFF, the field clear,' -ForegroundColor Cyan
+    Write-Host 'the drone on its pad facing the mark. Ctrl+C during a flight: it holds, then lands.' -ForegroundColor Cyan
 } elseif ($Approval -eq 'email') {
     Write-Host 'ROaaS agent, real robot, APPROVAL BY EMAIL: no ENABLE. A job you approve from the email starts here' -ForegroundColor Cyan
     Write-Host 'by itself after a 10 s warning.' -ForegroundColor Cyan

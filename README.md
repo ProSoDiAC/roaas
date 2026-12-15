@@ -4,7 +4,7 @@ A small, robot-agnostic provider that sells recorded robot work through
 [Crow](https://crow.direct), an escrow service: the buyer's payment is locked, the delivery is checked
 against agreed criteria, and the payment is released only when the checks pass.
 
-The first device is a DOBOT CR3A arm; the second is a ModalAI Starling 2 drone (its first task, a sensor capture with the motors off, is built; not yet deployed). Each device
+The first device is a DOBOT CR3A arm; the second is a ModalAI Starling 2 drone (it sells an automatic flight over a field of the lab and that flight's sensor data; built and tested in simulation, not yet flown or deployed). Each device
 plugs in as one adapter, without changing the service: see [`docs/devices/`](docs/devices/README.md).
 
 > **Status: testnet only.** Deals settle on Ethereum Sepolia in a test token with no value. No real funds,
@@ -47,8 +47,9 @@ plugs in as one adapter, without changing the service: see [`docs/devices/`](doc
 | `scripts/devices/dobot_cr3a/` | The exhibition demo, outside ROaaS (D32): `cr3a_demo.py`, `demo.ps1` |
 | `docs/devices/dobot_cr3a/` | Setting the controller's clock, the mini PC's network to the arm, the first real job's guide (superseded) |
 
-**The ModalAI Starling 2 drone:** [`docs/devices/modalai_starling_2/`](docs/devices/modalai_starling_2/README.md), the
-first task (`sensor_capture`, motors off) and the plan for a flight task.
+**The ModalAI Starling 2 drone:** [`docs/devices/modalai_starling_2/`](docs/devices/modalai_starling_2/README.md): its
+task `field_survey`, an automatic flight over a published field of the lab's floor, sold with the flight's sensor data
+and the field's state (D44), built on `sensor_capture` (D42).
 
 **The lab PC** (the Windows mini PC beside the arm):
 

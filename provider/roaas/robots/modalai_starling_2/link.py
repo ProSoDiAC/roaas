@@ -1,6 +1,6 @@
-"""How the lab PC talks to the drone: SSH with a key, never MAVLink (D41). Nothing here can arm the drone or turn a
-motor: the only commands are read-only status reads, `voxl-logger`, stopping our own `voxl-logger`, and `tar` to
-copy a log back.
+"""How the lab PC talks to the drone. SSH with a key for the recording: read-only status reads, `voxl-logger`,
+stopping our own `voxl-logger`, and `tar` to copy a log back; nothing over SSH can arm the drone or turn a motor. The
+flight goes over MAVLink (flight.py), to `voxl-mavlink-server` on UDP 14550 (D44); the probe only listens to PX4.
 
 `SshDrone` is the real drone. `FakeDrone` (fake.py) stands in for it when the host is this machine (tests, staging).
 """
@@ -86,8 +86,8 @@ def parse_probe(text: str) -> DroneState:
 
 
 def logger_args(duration_s: int, remote_dir: str) -> List[str]:
-    """voxl-logger's arguments for a sensor_capture (flags read from `voxl-logger -h`, voxl-suite 1.6, 2026-12-15).
-    `-k` applies to the channel named just before it."""
+    """voxl-logger's arguments (flags read from `voxl-logger -h`, voxl-suite 1.6, 2026-12-15): at most `duration_s`
+    seconds, the channels of logdata.CHANNELS. `-k` applies to the channel named just before it."""
     args = ["voxl-logger", "-t", str(int(duration_s)), "-d", remote_dir, "-n", "roaas"]
     for ch in logdata.CHANNELS:
         args += [ch["flag"], ch["pipe"]] + (["-k", str(ch["skip"])] if ch["skip"] else [])
@@ -96,9 +96,10 @@ def logger_args(duration_s: int, remote_dir: str) -> List[str]:
 
 class SshDrone:
     def __init__(self, host: str, ssh_user: str = "root", ssh_key: str = "", ssh_port: int = 22,
-                 ssh_known_hosts: str = "", connect_timeout_s: int = 8, ssh: str = "ssh", **_):
+                 ssh_known_hosts: str = "", connect_timeout_s: int = 8, ssh: str = "ssh", mavlink_url: str = "", **_):
         self.host, self.user, self.key, self.port = host, ssh_user, ssh_key, int(ssh_port)
         self.known_hosts, self.timeout, self.ssh = ssh_known_hosts, int(connect_timeout_s), ssh
+        self.mavlink_url = mavlink_url or f"udpout:{host}:14550"
         self.simulator = False
         self._proc: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
@@ -121,30 +122,47 @@ class SshDrone:
     def probe(self) -> DroneState:
         return parse_probe(self.run(PROBE_SCRIPT, timeout=self.timeout + 10))
 
-    def capture(self, duration_s: int, remote_dir: str, abort: threading.Event, **_) -> None:
-        """Run voxl-logger for duration_s on the drone and wait for it. On `abort`, stop it (SIGINT, as Ctrl+C)."""
-        remote = f"mkdir -p {shlex.quote(remote_dir)} && exec " + " ".join(map(shlex.quote, logger_args(duration_s, remote_dir)))
+    # -- the recording during a flight -------------------------------------------------------------------------
+
+    def start_logger(self, seconds: int, remote_dir: str) -> None:
+        """voxl-logger in the background for at most `seconds` (finish_logger stops it after the landing). Raises if
+        it does not keep running for its first two seconds."""
+        remote = f"mkdir -p {shlex.quote(remote_dir)} && exec " + " ".join(map(shlex.quote, logger_args(seconds, remote_dir)))
         with self._lock:
             self._proc = subprocess.Popen(self._cmd(remote), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        deadline = time.time() + duration_s + 30
+        time.sleep(2.0)
+        if self._proc.poll() is not None:
+            err = self._proc.stderr.read().decode(errors="replace").strip()[-300:] if self._proc.stderr else ""
+            self._proc = None
+            raise RuntimeError(f"voxl-logger did not start on the drone: {err}")
+
+    def finish_logger(self, timeout_s: float = 20.0) -> None:
+        """Stops our voxl-logger (SIGINT: it closes its files) and waits for it."""
+        proc = self._proc
+        if proc is None:
+            return
         try:
-            while self._proc.poll() is None:
-                if abort.is_set():
-                    self.stop_logger()
-                    self._proc.wait(15)
-                    raise RuntimeError("stopped by the operator (Ctrl+C in the agent window)")
-                if time.time() > deadline:
-                    self.stop_logger()
-                    raise RuntimeError(f"voxl-logger did not finish within {duration_s + 30} s")
-                time.sleep(0.2)
-            if self._proc.returncode != 0:
-                err = self._proc.stderr.read().decode(errors="replace").strip()[-300:] if self._proc.stderr else ""
-                raise RuntimeError(f"voxl-logger ended with code {self._proc.returncode}: {err}")
+            if proc.poll() is None:
+                self.stop_logger()
+                proc.wait(timeout_s)
+            if proc.returncode not in (0, 130, -2):
+                err = proc.stderr.read().decode(errors="replace").strip()[-300:] if proc.stderr else ""
+                raise RuntimeError(f"voxl-logger ended with code {proc.returncode}: {err}")
         finally:
             with self._lock:
-                if self._proc and self._proc.poll() is None:
-                    self._proc.kill()
+                if proc.poll() is None:
+                    proc.kill()
                 self._proc = None
+
+    # -- PX4 ---------------------------------------------------------------------------------------------------
+
+    def mavlink(self, record_to=None):
+        from .flight import Link
+        return Link(self.mavlink_url, record_to=record_to)
+
+    def px4_state(self):
+        from .flight import listen
+        return listen(self.mavlink_url), time.monotonic()
 
     def stop_logger(self) -> None:
         """SIGINT to voxl-logger (it closes its files as on Ctrl+C). Never raises."""

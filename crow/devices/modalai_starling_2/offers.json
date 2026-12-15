@@ -3,93 +3,110 @@
   "network": "Ethereum Sepolia testnet (Crow Test USDC, no value)",
   "offers": [
     {
-      "id": "modalai_starling_2/sensor_capture",
+      "id": "modalai_starling_2/field_survey",
       "robot": {
         "id": "modalai_starling_2",
         "model": "ModalAI Starling 2",
         "controller_firmware": "VOXL 2, voxl-suite 1.6.0, PX4 1.14"
       },
-      "task": "sensor_capture",
-      "summary": "the drone's colour camera (1 fps), tracking camera (0.5 fps), IMU (1 kHz), VIO and pose (30 Hz) recorded for 10 to 60 s, motors off, on its pad or carried by hand; signed",
+      "task": "field_survey",
+      "summary": "an automatic flight over the lab's published field (4 x 2 m of floor, kept clear) at 1.0 to 1.5 m for 40 to 90 s: every 10 cm cell seen by the calibrated tracking camera, a top-down image of the field, and the flight's sensor data (cameras, IMU, VIO, PX4's messages), signed; the pilot's transmitter connected throughout",
       "order": {
         "schema": "roaas-task/1",
         "params_schema": {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "duration_s",
-            "motion"
+            "height_cm",
+            "duration_s"
           ],
           "properties": {
+            "height_cm": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 150,
+              "description": "the flight's height above the floor (lower: sharper images)"
+            },
             "duration_s": {
               "type": "integer",
-              "minimum": 10,
-              "maximum": 60,
-              "description": "seconds of recording"
-            },
-            "motion": {
-              "enum": [
-                "still",
-                "handheld"
-              ],
-              "description": "still: the drone stays on its pad for the whole capture: the cameras see one view, VIO stays put; handheld: the operator carries the drone slowly round the lab at chest height, propellers off: the cameras see the room, VIO follows the path"
+              "minimum": 40,
+              "maximum": 90,
+              "description": "seconds in the air, about: a longer flight flies more passes, slower, and sees every cell more times"
             }
           }
         },
         "example": {
           "schema": "roaas-task/1",
           "robot": "modalai_starling_2",
-          "task": "sensor_capture",
-          "order_id": "my-capture-0001",
+          "task": "field_survey",
+          "order_id": "my-survey-0001",
           "nonce": "<32 random lowercase hex characters, new for every order>",
           "issued_at_utc": "<now, e.g. 2026-12-15T10:00:00Z>",
           "params": {
-            "duration_s": 30,
-            "motion": "still"
+            "height_cm": 125,
+            "duration_s": 60
           }
         }
       },
       "limits": {
         "model": "ModalAI Starling 2 (PX4 Developer Kit)",
         "controller_firmware": "VOXL 2, voxl-suite 1.6.0, PX4 1.14",
-        "min_duration_s": 10,
-        "max_duration_s": 60,
-        "motions": [
-          "still",
-          "handheld"
+        "field_mm": [
+          [
+            500,
+            4500
+          ],
+          [
+            -1000,
+            1000
+          ]
         ],
-        "min_battery_percent": 25,
-        "min_free_mb": 2048,
-        "min_vio_ok_permille": 900,
-        "still_max_displacement_mm": 150,
-        "handheld_min_path_mm": 2000,
+        "cell_mm": 100,
         "space_mm": [
           [
-            -15000,
-            15000
-          ],
-          [
-            -15000,
-            15000
-          ],
-          [
-            -5000,
+            -500,
             5000
+          ],
+          [
+            -1500,
+            1500
+          ],
+          [
+            -300,
+            2000
           ]
-        ]
+        ],
+        "min_height_cm": 100,
+        "max_height_cm": 150,
+        "min_duration_s": 40,
+        "max_duration_s": 90,
+        "max_speed_mm_s": 500,
+        "min_speed_mm_s": 150,
+        "full_speed_mm_s": 1000,
+        "max_passes": 4,
+        "plan_min_views": 2,
+        "max_range_mm": 2500,
+        "min_cell_views": 1,
+        "reach_check_mm": 300,
+        "height_tolerance_mm": 200,
+        "min_flight_permille": 700,
+        "min_battery_percent": 40,
+        "land_battery_percent": 25,
+        "min_free_mb": 2048,
+        "min_vio_ok_permille": 900
       },
-      "duration": "The capture lasts duration_s; copying the log from the drone and signing take up to 60 s more. The operator starts it at the drone.",
+      "duration": "The flight lasts about duration_s; copying the log from the drone, making the field's image and signing take up to 120 s more. The pilot must be at the drone with the transmitter.",
       "deliverable": {
         "format": "roaas-episode/1",
         "media_type": "application/json",
-        "contents": "signed manifest (text + object), signature, public key, order text, integer preview series, link and key to the full encrypted camera, IMU and VIO telemetry"
+        "contents": "signed manifest (text + object), signature, public key, order text, integer preview series, link and key to the full encrypted camera, IMU, VIO and flight telemetry"
       },
       "checks": "deterministic only: see the deal template (template.json)",
       "price": {
         "token": "0xf1a4b68b201e9eddef8a054fb6a931b849d18504",
         "formula": "base + per_second x duration_s",
         "amounts_base_units": {
-          "base": "50000000",
+          "base": "100000000",
           "per_second": "2000000"
         }
       },
@@ -98,7 +115,7 @@
         "card": "https://roaas-seller-starling.roaas-cloud.workers.dev/agent.json",
         "how": "Read the card (a crow-agent card) and seal a proposal to its intake key, then post it to Crow's request inbox, as Crow's buyer tools do (https://crow.direct/buy.txt). The proposal's scope is the scope below; your price goes in the proposal's terms.price, in base units of the token below, at, under or over the list price. The lab's operator approves or declines every proposal: an approved one becomes an offer at your price, from the card's seller address. A longer delivery window than deliver_within_sec may go in the proposal's options.deliverWithinSec. Do not put options.offerPrice in a proposal: through the inbox a price below the list there gets no offer; terms.price is the way. An order the lab's limits refuse gets no offer, so validate it first at https://roaas-starling.roaas-cloud.workers.dev/api/validate.",
         "scope": {
-          "task": "sensor_capture",
+          "task": "field_survey",
           "orderText": "<the order, compact JSON>",
           "nonce": "<the order's nonce>",
           "orderSha256": "<sha256 of orderText>"

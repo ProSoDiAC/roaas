@@ -3,7 +3,7 @@
   "scope": {
     "task": {
       "type": "string",
-      "pattern": "^(sensor_capture)$"
+      "pattern": "^(field_survey)$"
     },
     "orderText": {
       "type": "string",
