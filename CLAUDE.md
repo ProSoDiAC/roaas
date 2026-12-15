@@ -25,8 +25,8 @@ against deterministic checks; the payment is released only if they pass.
   flight over MAVLink from the lab PC, the logger over SSH, a signed coverage grid and top-down image; every approval
   mode, never without the pilot's transmitter, `unattended = True`). Proven on PX4's simulator on the Mac and with the
   fake drone (simulated PX4); **the drone has not flown yet**. `sensor_capture` (D42) is its base, no longer sold. Its
-  staging pair `roaas-starling-staging` + `roaas-seller-starling-staging` is deployed (run 49552286261; still with
-  D42's template until redeployed). One Worker per device by `ROBOT_ID` (`cloud/src/devices.ts`; the drone's Crow
+  staging pair `roaas-starling-staging` + `roaas-seller-starling-staging` sells `field_survey` (run 49600084556); a
+  flight of the fake drone was Released there on Sepolia (`0x54ee7fa3…4f35`). One Worker per device by `ROBOT_ID` (`cloud/src/devices.ts`; the drone's Crow
   files in `crow/devices/modalai_starling_2/`).
   `tests/test_devices.py` keeps device code out of the service.
 

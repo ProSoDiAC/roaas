@@ -912,7 +912,9 @@ are the base of the flight. Details: `docs/devices/modalai_starling_2/README.md`
   half-way, a take-over from a second MAVLink link. The fake drone flies a simulated PX4 in virtual time over a
   synthetic floor, with faults on demand; its surveys pass Crow's own check code, and the image rebuilt from its frames
   matches the floor. The lab PC needs the `drone` extra (pymavlink, numpy, Pillow): without it the real drone is "not
-  ready".
+  ready". Live on 2026-12-15: commit ea843ad (deploy run 49599510270, the CR3A's catalogue unchanged), the drone's
+  staging pair redeployed (run 49600084556); a 60 s flight at 1.25 m by the fake drone, proposed at 219 tUSDC (list
+  220), was Released on Sepolia 78 s after the start (`0x54ee7fa3…4f35`, the 14 Crow checks passed).
 - **The network:** MAVLink has no authentication; once the flight works it is accepted from the mini PC only (the
   user).
 
