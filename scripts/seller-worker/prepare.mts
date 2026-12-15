@@ -11,7 +11,9 @@
 //
 // Our crow/seller.json (or SELLER_CONFIG) is the input; its template is the file it names, beside it. Crow's bundleFrom refuses quoteAuth and quoteRateLimit (it writes them itself:
 // QUOTE_CREDENTIALS, and a daily offer limit), so the copy it reads leaves them out, and adds the inbox block:
-// manual approval, so a person approves every proposal on the Worker's GET /inbox page.
+// manual approval, so a person approves every proposal on the Worker's GET /inbox page. With a Crow that offers private
+// deals (T-207, from 2026-12-11), the copy also says `disclosure: "public"` (D43): our job API reads the order in the
+// funded deal's terms, which a private deal seals.
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -102,6 +104,15 @@ config.inbox = {
   approveAuth: { kind: 'bearer', env: 'INBOX_APPROVERS' },
   offers: tasks.map((t) => ({ id: `${robot}.${t}` })),
 };
+// D43: public terms only. Since T-207 (Crow, 2026-12-11) a buyer's quote may ask for a private deal, and Crow's own
+// buyer tools ask for one first; the adapter grants it unless its configuration says `disclosure: "public"`. A private
+// deal seals the deliverable, so our job API finds no order in the funded terms and refuses the start, and the buyer's
+// payment waits for deliverBy. With "public", the adapter answers 400 to such an ask, and Crow's buyer tools ask again
+// for public terms. A Crow from before T-207 (17ab3bcf, b2186768) offers public terms only and refuses the field.
+const { FILE_KEYS } = await import(pathToFileURL(join(CROW, 'examples/seller-adapter-core.ts')).href);
+if (!Array.isArray(FILE_KEYS)) throw new Error(`${CROW}'s seller adapter lists no FILE_KEYS: nothing written`);
+const publicOnly = FILE_KEYS.includes('disclosure');
+if (publicOnly) config.disclosure = 'public';
 writeFileSync(join(src, 'seller.json'), `${JSON.stringify(config, null, 2)}\n`);
 copyFileSync(join(dirname(configFile), String(config.template)), join(src, String(config.template)));
 
@@ -125,6 +136,7 @@ writeFileSync(join(cf, S.CF_FILES.bundle), `${JSON.stringify(made.bundle, null, 
 writeFileSync(join(cf, S.CF_FILES.config), `${JSON.stringify(wrangler, null, 2)}\n`);
 writeFileSync(join(out, 'prepared.json'), `${JSON.stringify({
   worker: where.name, url: where.url, workerSha256: sha, ...(patched || journalPatched ? { patchedSha256: bodySha, patches: [...(patched ? ['PATCH_INBOX_FETCH'] : []), ...(journalPatched ? ['PATCH_INBOX_JOURNAL'] : [])] } : {}), configSha256: made.configSha256, dropped: made.dropped,
+  disclosure: publicOnly ? 'public (set by us, D43)' : 'public (this Crow offers no other)',
   secrets: ['HOLDBACK_KEY', ...made.credentialVars], wranglerVersion: S.WRANGLER_VERSION,
 }, null, 2)}\n`);
 console.log(JSON.stringify({ prepared: cf, worker: where.name, url: where.url, workerSha256: sha, ...(patched || journalPatched ? { patchedSha256: bodySha, patches: [...(patched ? ['PATCH_INBOX_FETCH'] : []), ...(journalPatched ? ['PATCH_INBOX_JOURNAL'] : [])] } : {}), configSha256: made.configSha256,

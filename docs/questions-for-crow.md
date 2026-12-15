@@ -253,5 +253,7 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   `inbox:<request id>`) and load it back (`PATCH_INBOX_JOURNAL`), until Crow's fix. Tested on staging at `b2186768`
   and `17ab3bcf`; in production since 2026-12-07. Please tell us the key names your fix uses, so the switch keeps the
   requests already answered.
+- **Still open at `cea63db9` (2026-12-14, checked 2026-12-15, D43):** both problems; `examples/seller-inbox.ts` and
+  `journalStore` are unchanged since `f3023aeb`. Both of our patches apply to that commit's Worker (`ac73276c…`).
 - **Answer:**
 - **Date:**

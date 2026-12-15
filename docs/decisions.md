@@ -833,4 +833,43 @@ ModalAI Starling 2 records its sensors, and a flight task comes later on the sam
   49552286261, staging selling key `0xaa7a…e113`); the first deal, a 30 s capture by the fake drone proposed at
   109 tUSDC, was Released on Sepolia 89 s after the start (`0x8cc85c65…72d8`, delivery 65,284 bytes).
 
+**D43. Crow at `cea63db9` (2026-12-14): ROaaS sells public deals only.** 366 commits since `f3023aeb` (the check of
+2026-12-09), read on 2026-12-15.
+
+- **What changed in Crow.**
+  - **Private deals by default (T-207, crow#1205, 2026-12-11).** A quote may ask for `disclosure: "private"`, and
+    Crow's buyer tools (`buy-with-signer`, the try commands) ask for it first. The seller adapter grants it unless its
+    configuration says `disclosure: "public"`, a new field. At `private` an operator serves the terms only to a
+    party or an involved adjudicator holding a ReadToken; anyone else gets the projection (amounts, addresses,
+    deadlines, the hashes of the bodies), with no deliverable. Offers made from the request inbox stay `public`.
+  - Schema 0.20 → 0.23, additive (panel numbers, signed verdicts with nothing held, ADR-0074). The EIP-712 domain
+    (0.8) and `commitment.schemaVersion` are unchanged; both live operators serve 0.23. The hold protocol's tags may
+    now start with `v0.3` (Crow's D140); the pin did not move. Party appeals and bonds are out of phase one
+    (crow#1129); our terms already set `appealWindowSec` to 0.
+  - Checks Crow's checker refuses (crow#1092): the seller adapter offers no such terms, the buyer tool `procure`
+    refuses such an offer, and the operators add a notice. Every check of ours passes Crow's `validateCheck` (the
+    CR3A's filled `example-terms.json`, all four templates).
+  - A refusal to price now names its cause (crow#1157). `examples/check-delivery.ts`: the deterministic checks are
+    unchanged (`test_crow_checks.py` agrees).
+  - Q15 is not fixed (both problems are still on main). Both of our patches apply to the new Worker build
+    (`ac73276c…`).
+- **What it did to us.** The production seller Worker (`17ab3bcf`) and the staging ones (`b2186768`) predate T-207:
+  they offer public terms only, so nothing broke there. Our simulator rehearsal, which runs Crow's current adapter
+  and buyer, made a private deal: the job API found no order in the funded terms, answered 409 to every start, and
+  the buyer's payment would have waited for `deliverBy` before its refund.
+- **The decision.** The job API checks a funded deal against the quoted order through the deliverable's description
+  in the terms (the buyer and the order's SHA-256), which a private deal seals. The delivery itself stays encrypted to
+  the buyer at every level. So:
+  - `scripts/seller-worker/prepare.mts` adds `disclosure: "public"` to the configuration it hands to Crow whenever
+    the pinned Crow's adapter takes the field. The day a seller Worker moves past `b2186768`, it answers a private ask
+    with 400, and Crow's buyer tools ask again for public terms. A Crow from before T-207 refuses the field, so it is
+    not added there: production's configuration hash stays `e66dc595…` and its patched Worker `da4458a5…` (checked
+    by preparing both at `17ab3bcf`). `crow/seller.json` does not change.
+  - `scripts/crow_sim_rehearsal.py` does the same, and stops with a clear message if an offer is not public.
+- **Verified on Crow `cea63db9`:** 159 tests (Crow's own checks included); simulator deals Released for the CR3A
+  (19 checks passed; Crow's buyer asked for private terms, was refused with 400, and asked again for public ones) and
+  for the drone; `prepare.mts` with both patches, for the CR3A and the drone's staging configuration.
+- **Later, if wanted:** private deals would need the job API to read sealed terms, which takes a party's ReadToken
+  (the selling key lives only in the seller Worker), or the seller Worker to pass the order to our start call.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

@@ -29,7 +29,7 @@ against deterministic checks; the payment is released only if they pass.
   device by `ROBOT_ID` (`cloud/src/devices.ts`; the drone's Crow files in `crow/devices/modalai_starling_2/`).
   `tests/test_devices.py` keeps device code out of the service.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D42);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D43);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Status (2026-12-09)
@@ -51,9 +51,10 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 - **One proposal at a time.** Crow's seller Worker at `17ab3bcf` drops a request for good, and tells the buyer
   nothing, when our quote fails: the agent off, the arm busy with another run (`ready` is false, 503), an order outside
   the limits, an `options.offerPrice`. Start the agent before any proposal, and run no self-test during a buyer's test.
-- **Crow at `3a70f19b`** (2026-12-09) checked: schema 0.20 is additive (a `cure` notice when an adjudicator cannot
-  open a delivery), and Crow's buyer tool can validate an order at our `/api/validate` before proposing. Nothing to
-  change. Both Q15 problems are still in Crow's seller Worker, so both patches stay.
+- **Crow at `cea63db9`** (2026-12-14) checked (D43): schema 0.23 is additive, and both Q15 problems are still there,
+  so both patches stay. **Our deals are public only:** since T-207 a buyer may ask for a private deal, whose sealed
+  terms hide the order from our job API. `scripts/seller-worker/prepare.mts` sets `disclosure: "public"` whenever the
+  pinned Crow takes the field; today's seller Workers (`17ab3bcf`, `b2186768`) predate it and offer public terms only.
 - **Approval (D27, D35):**
   - `--approval on-site` (the default): `ENABLE <code>` at the arm for each job.
   - `--approval email` (D35): no ENABLE; the operator approves each job from a one-time link in an email (a proposal
@@ -84,7 +85,7 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
    job that keeps one of the three queue slots for three days, and `roaas ops retry` on a job the agent still holds.
 3. **The user's yes:** quote reuse (branch `quote-reuse`, the same ask gets the same quote; on staging only).
 4. **When Crow fixes Q15 (2):** production's seller Worker moves to Crow's current commit and the patches go (D37's
-   steps).
+   steps); `prepare.mts` then adds `disclosure: "public"` by itself (D43): check `prepared.json` says so.
 5. **Before a run with nobody at the arm:** D27's list.
 6. **Agent:**
    - the drone (D42): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:

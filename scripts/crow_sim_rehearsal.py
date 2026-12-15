@@ -121,6 +121,16 @@ try:
                     "--out", str(WORK / "seller"), "--rehearsal", "--pricing", str(WORK / "pricing.json")],
                    check=True, env={**os.environ, **env_py})
     print(f"[e2e] rehearsal terms pinned to lab key {fp[:16]}…")
+    # D43: public terms only, as scripts/seller-worker/prepare.mts sets them. Crow's adapter takes `disclosure` since
+    # T-207 (2026-12-11), and its buyer asks for a private deal first; a Crow from before refuses the field.
+    core = (CROW / "examples" / "seller-adapter-core.ts").read_text()
+    keys = re.search(r"export const FILE_KEYS = \[([^\]]*)\]", core)
+    if not keys:
+        raise SystemExit(f"{CROW}/examples/seller-adapter-core.ts lists no FILE_KEYS")
+    if "'disclosure'" in keys.group(1):
+        seller_file = WORK / "seller" / "seller.json"
+        seller_file.write_text(json.dumps({**json.loads(seller_file.read_text()), "disclosure": "public"}, indent=2) + "\n")
+        print("[e2e] seller adapter: public terms only (D43)")
 
     if DRONE:
         (WORK / "drone_info.json").write_text(json.dumps({"model": "ModalAI Starling 2 (fake)"}))
@@ -198,6 +208,13 @@ try:
     if r.returncode != 3 or not approve:
         raise SystemExit(f"buyer did not stop for approval; see {WORK}/buyer-quote.out")
     cid = re.search(r"0x[0-9a-f]{64}", approve[-1]).group(0)
+    # D43: a private deal seals the order, so our job API would refuse its start (409) until deliverBy.
+    served = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8787/v1/commitments/{cid}/terms").read())
+    level = (served.get("terms", served).get("disclosure") or {}).get("level")
+    if level != "public":
+        raise SystemExit(f"the offer {cid[:18]}… is at disclosure level {level}, not public: the job API cannot read "
+                         f"its order (D43); see {WORK}/adapter.log")
+    print("[e2e] the offer's terms are public")
     if PROPOSAL:
         try:
             terms = json.loads(urllib.request.urlopen(f"http://127.0.0.1:8787/v1/commitments/{cid}/terms").read())
