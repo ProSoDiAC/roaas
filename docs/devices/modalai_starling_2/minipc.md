@@ -80,7 +80,8 @@ icacls C:\roaas\keys-starling\recorder_key.pem
 ```
 
 Neither may list `Users` or `Authenticated Users`. If the file still does, `icacls
-C:\roaas\keys-starling\recorder_key.pem /reset` makes it take the folder's. The CR3A's `C:\roaas\keys` can get the same.
+C:\roaas\keys-starling\recorder_key.pem /reset` makes it take the folder's. The CR3A's key folder, `C:\dobot_kit\keys`
+(`start-agent.ps1`'s default), inherits the same and can get the same fix.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\save-lab-token.ps1 -Robot modalai_starling_2

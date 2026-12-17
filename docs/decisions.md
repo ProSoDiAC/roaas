@@ -951,8 +951,8 @@ now, so that only the flights are left for January 2027.
   the workflow also refuses rehearsal terms.
 - **The key folder:** `keys-*/` and `episodes-*/` are now git-ignored (since 4d1ce6e the drone's folders in `C:\roaas`
   were not). The kit's `chmod 600` does nothing on Windows, so a key folder inherits `C:\roaas`'s permissions (every
-  user may read it, authenticated users may change it): `minipc.md` restricts it to the agent's user, SYSTEM and
-  Administrators.
+  user may read it, authenticated users may change it; the CR3A's `C:\dobot_kit\keys` is the same): `minipc.md`
+  restricts it to the agent's user, SYSTEM and Administrators.
 - **Prices:** staging's, 100 tUSDC + 2 per second (180 to 280 tUSDC), confirmed by the user on 2026-12-17.
 - **The lab PC:** the drone's agent, with its own token (`save-lab-token.ps1 -Robot modalai_starling_2`), starts with
   on-site approval (no mode file). While the drone is off, its battery below 40 % or the transmitter off, it is "not
