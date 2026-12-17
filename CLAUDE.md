@@ -33,7 +33,7 @@ against deterministic checks; the payment is released only if they pass.
 The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D44);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
-## Status (2026-12-09)
+## Status (2026-12-17)
 
 | Phase | State |
 | --- | --- |
@@ -47,13 +47,19 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
   - the job API from `main` (deployed by `.github/workflows/deploy.yml`);
   - the seller Worker `roaas-seller`: Crow `17ab3bcf` with two patches of ours, `PATCH_INBOX_FETCH` (Q15 (1)) and
     `PATCH_INBOX_JOURNAL` (Q15 (2), D37). Staging's seller Worker pins Crow `b2186768` (D36);
-  - the lab agent on the mini PC: on-site approval by default, email approval when `C:\roaas\approval-mode.txt` says
-    `email` (D35). Run `roaas agent` in one window only: two agents with the same token replace each other endlessly.
+  - the CR3A's lab agent on the mini PC: email approval, as `C:\roaas\approval-mode.txt` says (D35; the user keeps
+    it so, 2026-12-17); on-site without that file. Run `roaas agent` in one window only: two agents with the same
+    token replace each other endlessly;
+  - **the drone's job API `roaas-starling` (D45)**, deployed beside `roaas` by the same workflow (variable
+    `STARLING_LIVE`), selling `field_survey` at 100 tUSDC + 2/s with terms signed by the drone's own key on the mini PC
+    (`2191fe90…ade2`). Its seller Worker `roaas-seller-starling` (Crow `b2186768` + both patches, workflow "Seller
+    Worker (drone)") is not made yet, and the drone's agent is not on the mini PC yet.
 - **One proposal at a time.** Crow's seller Worker at `17ab3bcf` drops a request for good, and tells the buyer
   nothing, when our quote fails: the agent off, the arm busy with another run (`ready` is false, 503), an order outside
   the limits, an `options.offerPrice`. Start the agent before any proposal, and run no self-test during a buyer's test.
-- **Crow at `cea63db9`** (2026-12-14) checked (D43): schema 0.23 is additive, and both Q15 problems are still there,
-  so both patches stay. **Our deals are public only:** since T-207 a buyer may ask for a private deal, whose sealed
+- **Crow at `dd375116`** (2026-12-17) checked (D45; `cea63db9` in D43): schema 0.28 is additive (a new
+  `files_present` check), and both Q15 problems are still there, so both patches stay. Build Crow with `corepack pnpm`
+  (it pins pnpm 12). **Our deals are public only:** since T-207 a buyer may ask for a private deal, whose sealed
   terms hide the order from our job API. `scripts/seller-worker/prepare.mts` sets `disclosure: "public"` whenever the
   pinned Crow takes the field; today's seller Workers (`17ab3bcf`, `b2186768`) predate it and offer public terms only.
 - **Approval (D27, D35):**
@@ -80,8 +86,10 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Next steps and who does them
 
-1. **The user, 2026-12-09 afternoon:** Rafa's test (his buyer agent reads the card, proposes through Crow's inbox;
-   the operator approves from the email), then the lab PC back to on-site approval.
+1. **The user, for the drone's production (D45):** `RESEND_API_KEY` and `NOTIFY_TO` on `roaas-starling` in the
+   Cloudflare dashboard; the yes for "Seller Worker (drone)" with `make_key` (then the variable
+   `STARLING_SELLER_PAYOUT`); the lab token on the mini PC (`save-lab-token.ps1 -Robot modalai_starling_2`); the key
+   folder's permissions (`docs/devices/modalai_starling_2/minipc.md`, point 3).
 2. **Agent, after Rafa's test, staging first:** the cloud fixes left from the 2026-12-09 bug hunt, among them a failed
    job that keeps one of the three queue slots for three days, and `roaas ops retry` on a job the agent still holds.
 3. **The user's yes:** quote reuse (branch `quote-reuse`, the same ask gets the same quote; on staging only).
@@ -89,12 +97,14 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
    steps); `prepare.mts` then adds `disclosure: "public"` by itself (D43): check `prepared.json` says so.
 5. **Before a run with nobody at the arm:** D27's list.
 6. **Agent:**
-   - the drone (D42, D44): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:
-     its SSH key on the drone, done by the user; the root password stays the default, the user's choice; the `drone`
-     extra to install). `field_survey`: staging redeploy and a fake-drone deal; on site, the field and pad marked, the
-     camera model checked on the floor tiles, PX4's geofence and offboard-loss parameters (the user's yes), MAVLink
-     from the mini PC only, the first flight with the pilot; then production (the mini PC's drone signing key, its
-     terms, a deploy workflow for `roaas-starling`, its lab token);
+   - the drone (D42, D44, D45): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:
+     its SSH key on the drone; the root password stays the default, the user's choice; the `drone` extra installed and
+     the suite passing on Windows, 2026-12-17). `field_survey` is live on staging, and production's job API is up.
+     In January 2027, on site: the probe from the mini PC (transmitter off, then on); the PX4 failsafes the user chose,
+     typed by the user on the drone (`COM_OBL_RC_ACT` 4 land on offboard loss, `NAV_RCL_ACT` 3 land on transmitter
+     loss, `COM_RC_OVERRIDE` 3 sticks take over in offboard too; PX4's geofence needs GPS, so indoors the lab's flight
+     space check is the fence); the field and pad marked; MAVLink from the mini PC only; the first flights with the
+     pilot, checking the camera model on the floor tiles; then a first real purchase;
    - refine `RECORDING_OVERHEAD_S` (15 s, interim, D26) from the pilot's telemetry once the user copies it;
    - phase 7 docs.
 7. **January 2027:** notifications other than email for what needs the operator.
