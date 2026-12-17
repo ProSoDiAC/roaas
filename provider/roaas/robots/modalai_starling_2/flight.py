@@ -113,9 +113,10 @@ class Link:
 
     # -- connection --------------------------------------------------------------------------------------------
 
-    def open(self, timeout_s: float = 10.0, set_rates: bool = True) -> None:
-        """Connects and waits for PX4's heartbeat, position and landed state. `set_rates`: ask PX4 for the recorded
-        messages at RATES_HZ (a flight); without it, only listen (the probe)."""
+    def open(self, timeout_s: float = 10.0, set_rates: bool = True, wait_state: bool = True) -> None:
+        """Connects and waits for the drone's heartbeat, then for PX4's position and landed state. `set_rates`: ask
+        PX4 for the recorded messages at RATES_HZ (a flight); without it, only listen (the probe). `wait_state`
+        False: return after the heartbeat, and let the caller name what PX4 does not send (the probe)."""
         self.writer.start()                                    # our heartbeat first: udpout needs us to speak first
         hb = self.m.wait_heartbeat(timeout=timeout_s)
         if hb is None:
@@ -125,6 +126,8 @@ class Link:
             for name, hz in RATES_HZ.items():
                 msg_id = getattr(self.mavutil.mavlink, f"MAVLINK_MSG_ID_{name}")
                 self.command(511, msg_id, int(1e6 / hz))       # MAV_CMD_SET_MESSAGE_INTERVAL
+        if not wait_state:
+            return
         end = self.clock() + timeout_s
         while self.clock() < end:
             with self.lock:
@@ -263,7 +266,9 @@ def ready(s: State, lim: Limits, now: float) -> list[str]:
         out.append("no heartbeat from PX4")
     if s.armed:
         out.append("armed")
-    if s.landed_state != LANDED_ON_GROUND:
+    if s.landed_state == 0:
+        out.append("PX4 sends no landed state")
+    elif s.landed_state != LANDED_ON_GROUND:
         out.append("not on the ground")
     if now - s.position_s > lim.position_timeout_s or math.isnan(s.x):
         out.append("no local position (VIO)")
@@ -452,10 +457,18 @@ class _TakenOver(Exception):
 
 
 def listen(url: str, timeout_s: float = 4.0) -> State:
-    """PX4's state as it is now, from its own messages, sending nothing but the lab PC's heartbeat (the probe)."""
+    """PX4's state as it is now, from its own messages, sending nothing but the lab PC's heartbeat (the probe).
+    Raises Fault only when the drone sends no heartbeat at all: what PX4 does not send (no position while VIO fails,
+    no landed state) is left for ready() to name, beside the transmitter, the battery and the pre-arm checks."""
     link = Link(url, say=lambda *_: None)
     try:
-        link.open(timeout_s, set_rates=False)
+        link.open(timeout_s, set_rates=False, wait_state=False)
+        end = link.clock() + timeout_s
+        while link.clock() < end:
+            s = link.snapshot()
+            if s.position_s and s.landed_state and s.heartbeat_s:
+                break
+            link.sleep(0.05)
         end = link.clock() + 1.5                              # one SYS_STATUS at least (PX4 sends it at 1 Hz or more)
         while link.clock() < end:
             link.sleep(0.1)

@@ -22,7 +22,7 @@ SERVICES = ["voxl-camera-server", "voxl-imu-server", "voxl-qvio-server", "voxl-v
 REMOTE_ROOT = "/data/roaas"            # one folder per job: /data/roaas/<order_id>_<stamp>/logNNNN/
 _ANSI = re.compile(r"\x1b(\[[0-9;?]*[A-Za-z]|c)")
 _BATTERY = re.compile(r"([0-9.]+)V\s*\|\s*([0-9]+)%")
-_VIO = re.compile(r"\|\s*([0-9]+)\s*\|\s*([0-9]+)%\s*\|\s*([A-Z]+)\s*\|")
+_VIO = re.compile(r"\|\s*([0-9]+)\s*\|\s*(-?[0-9]+)%\s*\|\s*([A-Z]+)\s*\|")   # quality -1% when VIO fails
 
 
 @dataclass

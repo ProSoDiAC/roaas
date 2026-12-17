@@ -75,6 +75,16 @@ def test_the_probe_reads_the_drones_own_output():
     assert "voxl-px4" in " ".join(link.parse_probe("svc x active\n").problems(LIMITS))
 
 
+def test_the_probe_reads_a_failing_vio():
+    # voxl-inspect-qvio's own line on 2026-12-17, lens caps on: 0 features, quality -1%, FAIL
+    text = PROBE_TEXT.replace(
+        "vio    30.3 |    0.00    0.00    0.00|  -0.0    0.0    0.0|    11  |    5% | OKAY | \n",
+        "vio    33.6 |    0.00    0.00    0.00|   0.0   -0.0    0.0|     0  |   -1% | FAIL | LOW_FEATURES \n")
+    st = link.parse_probe(text)
+    assert (st.vio_state, st.vio_features) == ("FAIL", 0)
+    assert "VIO is FAIL: remove the lens caps" in " ".join(st.problems(LIMITS))
+
+
 def test_the_logger_command():
     assert link.logger_args(150, "/data/roaas/x") == [
         "voxl-logger", "-t", "150", "-d", "/data/roaas/x", "-n", "roaas", "-c", "hires_small_color", "-k", "149",

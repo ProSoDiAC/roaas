@@ -125,11 +125,62 @@ def test_ready_needs_the_pilot():
     assert "the pilot's transmitter is not connected" in FL.ready(_ok_state(rc_ok=False), lim, 100.0)
     assert any("battery" in w for w in FL.ready(_ok_state(battery_percent=39), lim, 100.0))
     assert "not on the ground" in FL.ready(_ok_state(landed_state=2), lim, 100.0)
+    assert "PX4 sends no landed state" in FL.ready(_ok_state(landed_state=0), lim, 100.0)
     assert "no local position (VIO)" in FL.ready(_ok_state(), lim, 101.0)
     assert "armed" in FL.ready(_ok_state(armed=True), lim, 100.0)
     # the simulator has no transmitter: only there may the lab not require it
     sim = FL.Limits(space_mm=lim.space_mm, require_rc=False)
     assert FL.ready(_ok_state(rc_ok=False), sim, 100.0) == []
+
+
+# --- the probe's MAVLink half against a PX4 that answers on this computer -----------------------------------------
+
+def _free_udp_port() -> int:
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _px4_without_position(port: int, stop: threading.Event) -> None:
+    """A PX4 whose VIO fails: heartbeat, SYS_STATUS (transmitter linked, battery 34 %) and the landed state, but no
+    LOCAL_POSITION_NED. It answers the address it last heard, as voxl-mavlink-server does."""
+    from pymavlink import mavutil
+    m = mavutil.mavlink_connection(f"udpin:127.0.0.1:{port}", source_system=1, source_component=1)
+    heard = False
+    try:
+        while not stop.is_set():
+            heard = heard or m.recv_match(blocking=True, timeout=0.1) is not None
+            if heard:
+                m.mav.heartbeat_send(2, 12, 0, 0, 3)            # a quadrotor, PX4, disarmed, standby
+                rc = FL.SENSOR_RC | FL.PREARM_OK
+                m.mav.sys_status_send(rc, rc, rc, 0, 6690, 56, 34, 0, 0, 0, 0, 0, 0)
+                m.mav.extended_sys_state_send(0, FL.LANDED_ON_GROUND)
+    finally:
+        m.close()
+
+
+def test_the_probe_names_what_px4_does_not_send():
+    pytest.importorskip("pymavlink")
+    port, stop = _free_udp_port(), threading.Event()
+    px4 = threading.Thread(target=_px4_without_position, args=(port, stop), daemon=True)
+    px4.start()
+    try:
+        s = FL.listen(f"udpout:127.0.0.1:{port}", timeout_s=1.0)
+    finally:
+        stop.set()
+        px4.join(2)
+    lim = FL.Limits(space_mm=[[0, 5000], [-1500, 1500], [0, 2000]])
+    why = FL.ready(s, lim, s.heartbeat_s)
+    # MAVLink works: the probe names the missing position, and still reads the transmitter and the battery
+    assert "no local position (VIO)" in why and "battery 34 % < 40 %" in why, why
+    assert "the pilot's transmitter is not connected" not in why and "no heartbeat from PX4" not in why, why
+
+
+def test_the_probe_without_a_drone():
+    pytest.importorskip("pymavlink")
+    with pytest.raises(FL.Fault, match="no heartbeat"):
+        FL.listen(f"udpout:127.0.0.1:{_free_udp_port()}", timeout_s=0.5)
 
 
 # --- the flight against the fake PX4 (virtual time: instant, the same every time) --------------------------------

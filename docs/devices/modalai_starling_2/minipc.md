@@ -52,9 +52,10 @@ cd C:\roaas\provider
 It reads only. Over SSH: the camera, IMU, VIO and vision-hub services, whether `voxl-logger` runs, free space, battery
 and VIO. Over MAVLink, listening (it sends only the lab PC's heartbeat, which tells the drone where to answer): PX4's
 heartbeat, armed or not, on the ground, local position, battery, the pilot's transmitter, PX4's pre-arm checks. It ends
-with `"ready": true`; otherwise `reason` says why: VIO not OKAY (the lens caps are on, or the room is dark), "the
-pilot's transmitter is not connected" (switch it on), "PX4 not reachable over MAVLink" (the Windows firewall, or the
-drone's `voxl-mavlink-server`).
+with `"ready": true`; otherwise `reason` says why: VIO not OKAY and "no local position (VIO)" (the lens caps are on,
+or the room is dark: PX4 answers, but has no position), "the pilot's transmitter is not connected" (switch it on),
+"PX4 not reachable over MAVLink" (no heartbeat at all: the drone off, the Windows firewall, or the drone's
+`voxl-mavlink-server`).
 
 ## 3. The second agent (once the drone's job API exists)
 

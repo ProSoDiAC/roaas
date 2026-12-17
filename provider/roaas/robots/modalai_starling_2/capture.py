@@ -61,7 +61,8 @@ def px4_problems(drone, limits: dict) -> list:
     try:
         state, now = drone.px4_state()
     except Exception as e:  # noqa: BLE001
-        return [f"PX4 not reachable over MAVLink: {e}"]
+        return [f"PX4 not reachable over MAVLink: {e} (the drone off, the network, a firewall on the lab PC, or the "
+                "drone's voxl-mavlink-server)"]
     return flight.ready(state, flight_limits(limits), now)
 
 
