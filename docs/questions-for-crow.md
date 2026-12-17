@@ -255,5 +255,8 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   requests already answered.
 - **Still open at `cea63db9` (2026-12-14, checked 2026-12-15, D43):** both problems; `examples/seller-inbox.ts` and
   `journalStore` are unchanged since `f3023aeb`. Both of our patches apply to that commit's Worker (`ac73276c…`).
+- **Still open at `dd375116` (2026-12-17, checked the same day, D45):** both problems. `seller-inbox.ts` now reads
+  every page of the inbox (crow#1254) but still calls `this.get(url)`; both of our patches apply to that commit's
+  Worker (`958f6cbb…`).
 - **Answer:**
 - **Date:**

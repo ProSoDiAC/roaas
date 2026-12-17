@@ -74,3 +74,44 @@ jobs:
             | (cd cloud && npx wrangler secret bulk)
       - name: Check the deployed status page
         run: curl -fsS -A "roaas-deploy/1" https://roaas.roaas-cloud.workers.dev/api/status
+
+  deploy-starling:
+    needs: test
+    # The drone's production job API (D45): the same code, its own Worker `roaas-starling` (cloud/wrangler.starling.jsonc,
+    # ROBOT_ID modalai_starling_2), so every change reaches both devices. Only once its credentials exist: the repository
+    # variable STARLING_LIVE is set to 1 after the repository secrets STARLING_ADAPTER_KEY, STARLING_LAB_TOKEN and
+    # STARLING_INBOX_APPROVERS. Unlike the CR3A's, its secrets come from those repository secrets on every deploy (as
+    # staging's do); RESEND_API_KEY and NOTIFY_TO stay in Cloudflare.
+    if: github.repository == 'matteopiccadaci/roaas' && vars.STARLING_LIVE == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - name: Deploy roaas-starling
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: cd cloud && npm ci && npx wrangler deploy --config wrangler.starling.jsonc
+      - name: Its secrets, on standard input only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+          ADAPTER_KEY: ${{ secrets.STARLING_ADAPTER_KEY }}
+          LAB_TOKEN: ${{ secrets.STARLING_LAB_TOKEN }}
+          INBOX_APPROVERS: ${{ secrets.STARLING_INBOX_APPROVERS }}
+        run: |
+          test -n "$ADAPTER_KEY" && test -n "$LAB_TOKEN" && test -n "$INBOX_APPROVERS" || { echo "a STARLING_ secret is not set"; exit 1; }
+          # INBOX_APPROVER (D35): the first of the seller Worker's approval credentials
+          node -e 'process.stdout.write(JSON.stringify({ ADAPTER_KEY: process.env.ADAPTER_KEY, LAB_TOKEN: process.env.LAB_TOKEN,
+            INBOX_APPROVER: process.env.INBOX_APPROVERS.split(",")[0].trim() }))' \
+            | (cd cloud && npx wrangler secret bulk --config wrangler.starling.jsonc)
+      - name: Check its status page
+        run: curl -fsS -A "roaas-deploy/1" https://roaas-starling.roaas-cloud.workers.dev/api/status

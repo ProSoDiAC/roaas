@@ -918,4 +918,48 @@ are the base of the flight. Details: `docs/devices/modalai_starling_2/README.md`
 - **The network:** MAVLink has no authentication; once the flight works it is accepted from the mini PC only (the
   user).
 
+**D45. The drone's production pair: `roaas-starling` and `roaas-seller-starling`.** The user, 2026-12-17: set it up
+now, so that only the flights are left for January 2027.
+
+- **Job API `roaas-starling`** (`cloud/wrangler.starling.jsonc`): the same code as `roaas`, `ROBOT_ID`
+  `modalai_starling_2`, 30-day retention, emails from "ROaaS drone". `deploy.yml` deploys it beside `roaas` on every
+  push that changes `cloud/`, `crow/` or `provider/`, so a change reaches both devices; only once the repository
+  variable `STARLING_LIVE` is `1`. Its `ADAPTER_KEY`, `LAB_TOKEN` and `INBOX_APPROVER` come from the repository secrets
+  `STARLING_*` on every deploy, as staging's do (the CR3A's stay in Cloudflare only). `RESEND_API_KEY` and `NOTIFY_TO`
+  are set by the user in the Cloudflare dashboard, as for `roaas`.
+- **Seller Worker `roaas-seller-starling`:** workflow "Seller Worker (drone)" (`seller-worker-starling.yml`), by hand;
+  `make_key` the first time makes its own selling key, whose address is the payout (repository variable
+  `STARLING_SELLER_PAYOUT`); the owner is the CR3A's owner address. Card name `roaas-starling`.
+- **Crow `b2186768`, with both patches** (Q15, D37): the commit of the drone's staging, where a `field_survey` deal was
+  Released (D44). It asks again after a 503 (T-672), which matters for a drone that is "not ready" whenever the pilot's
+  transmitter is off; at `17ab3bcf` such a proposal would be dropped for good. The CR3A's seller stays at `17ab3bcf`.
+- **Crow `dd375116` (2026-12-17) checked**, 168 commits since `cea63db9`: nothing to change. Schema 0.28, additive:
+  a new check `files_present` (ADR-0075: deliveries of large encrypted files kept in stores, judged for named sellers
+  only, by arrangement), which may suit the drone's full recordings later; the operators serve 0.28 on Sepolia, EIP-712
+  domain still 0.8. The check code changes only for the new check. Both Q15 problems are still there and both patches
+  apply (Worker `958f6cbb…`); the prepared configuration asks for public deals (D43). Verified: 182 tests with the local
+  Worker and Crow's checks, and a simulator `field_survey` deal Released with the fake drone. Crow now pins pnpm 12.16.1
+  (a native binary): build it with `corepack pnpm`. The drone's production seller stays at `b2186768`, the commit its
+  staging proved on Sepolia; a move to a newer Crow goes through the drone's staging first.
+- **Terms:** `crow/devices/modalai_starling_2/seller.json` and `template.json`, from `roaas offers build --robot
+  modalai_starling_2 --fingerprint <the drone's key> --job-api https://roaas-starling.roaas-cloud.workers.dev --card
+  https://roaas-seller-starling.roaas-cloud.workers.dev/agent.json --pricing crow/devices/modalai_starling_2/pricing.json
+  --out crow/devices/modalai_starling_2`. The key is the drone's own, a software key on the mini PC in
+  `C:\roaas\keys-starling`, made on 2026-12-17: fingerprint
+  `2191fe903c9a0d41540c88e8ed6b5e00cbd34b3e15ba0223c254e05ac86bade2`. `test_the_drones_production_pair` keeps the
+  Worker's configuration, the catalogue and the terms in agreement, and refuses rehearsal terms or staging's test key;
+  the workflow also refuses rehearsal terms.
+- **The key folder:** `keys-*/` and `episodes-*/` are now git-ignored (since 4d1ce6e the drone's folders in `C:\roaas`
+  were not). The kit's `chmod 600` does nothing on Windows, so a key folder inherits `C:\roaas`'s permissions (every
+  user may read it, authenticated users may change it): `minipc.md` restricts it to the agent's user, SYSTEM and
+  Administrators.
+- **Prices:** staging's, 100 tUSDC + 2 per second (180 to 280 tUSDC), confirmed by the user on 2026-12-17.
+- **The lab PC:** the drone's agent, with its own token (`save-lab-token.ps1 -Robot modalai_starling_2`), starts with
+  on-site approval (no mode file). While the drone is off, its battery below 40 % or the transmitter off, it is "not
+  ready" and gets no quote.
+- **Order of the steps:** the credentials (backup on the user's Mac, set as repository secrets); `STARLING_LIVE`, the
+  job API's first deploy; the key's fingerprint, then the terms; the seller Worker with `make_key`, then
+  `STARLING_SELLER_PAYOUT`; the lab token on the mini PC and the drone's agent; a first real purchase after the first
+  flights with the pilot.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

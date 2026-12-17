@@ -76,6 +76,11 @@ terms, a test signing key and its own selling key. `scripts/staging_e2e.py` runs
 with the fake robot, from any test computer (`docs/setup/staging.md`). It cannot drive the real arm: the lab's agent
 declines rehearsal terms.
 
+**The drone (D42, D45).** The ModalAI Starling 2 has its own pairs, beside the CR3A's: `roaas-starling` and
+`roaas-seller-starling` in production, `roaas-starling-staging` and `roaas-seller-starling-staging` for staging. Same
+code, chosen by `ROBOT_ID`; its own credentials, selling key, signing key (on the mini PC) and lab agent. `deploy.yml`
+deploys both production job APIs; each seller Worker has its own workflow.
+
 ## 2. The life of one job
 
 The path in use since D33 and D35: the buyer proposes through Crow's request inbox, and the operator approves from
@@ -170,6 +175,7 @@ flowchart TB
 | `INBOX_APPROVER` | Job API → seller Worker's `/requests` (approval by email, D35) | Job API secret, set by the deploy from `ROAAS_INBOX_APPROVERS` | User's backup (the inbox credential) |
 | `RESEND_API_KEY`, `NOTIFY_TO` | Job API → the operator's emails | Job API secrets (the address is a secret because this repository is public) | None needed (a new key from Resend) |
 | Robot signing key | Lab agent (signs recordings) | Lab PC | User's backup |
+| The drone's own set | The drone's production pair (D45) | Repository secrets `STARLING_*` (its own `ADAPTER_KEY`, `LAB_TOKEN`, quote and inbox credentials); its selling key in its seller Worker only; its signing key on the mini PC | User's backup |
 | Staging's own set | The staging pair (D34) | Repository secrets `STAGING_*`; the test signing key on the test computer only | User's backup |
 
 The public half of each key is not secret: the robot key's fingerprint is in `crow/template.json`, and the

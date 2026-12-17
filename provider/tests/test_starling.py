@@ -5,6 +5,7 @@ through the real Worker under `wrangler dev` with ROBOT_ID=modalai_starling_2 (R
 import base64
 import json
 import os
+import re
 import subprocess
 import tarfile
 import threading
@@ -248,6 +249,30 @@ def test_the_drones_catalogue_is_generated():
     again = ct.offers_catalog(DRONE, pricing, "https://roaas-starling.roaas-cloud.workers.dev",
                               card_url="https://roaas-seller-starling.roaas-cloud.workers.dev/agent.json")
     assert cat == again, "rebuild crow/devices/modalai_starling_2/offers.json with `roaas offers build`"
+
+
+def test_the_drones_production_pair():
+    """roaas-starling + roaas-seller-starling (D45): the Worker's configuration, the catalogue and the terms agree, and
+    the terms are production terms built by `roaas offers build`, pinned to a key that is not staging's test key."""
+    root = Path(__file__).resolve().parents[2]
+    dev = root / "crow" / "devices" / "modalai_starling_2"
+    text = (root / "cloud" / "wrangler.starling.jsonc").read_text()
+    worker = json.loads("\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
+    assert worker["name"] == "roaas-starling" and worker["vars"]["ROBOT_ID"] == "modalai_starling_2"
+    api, seller_url = "https://roaas-starling.roaas-cloud.workers.dev", worker["vars"]["SELLER_URL"]
+    assert seller_url == "https://roaas-seller-starling.roaas-cloud.workers.dev"
+    assert {o["how_to_order"]["card"] for o in json.loads((dev / "offers.json").read_text())["offers"]} == {
+        seller_url + "/agent.json"}
+    if not (dev / "seller.json").exists():
+        pytest.skip("the drone's production terms wait for its signing key on the lab PC (D45)")
+    tmpl = json.loads((dev / "template.json").read_text())
+    fps = set(re.findall(r"[0-9a-f]{64}", json.dumps(tmpl)))
+    staging = set(re.findall(r"[0-9a-f]{64}", (root / "staging" / "starling" / "crow" / "template.json").read_text()))
+    assert len(fps) == 1 and not fps & staging, "the production terms pin the drone's own key, not staging's"
+    assert tmpl == json.loads(ct.dumps(ct.template(DRONE, fps.pop()))), "rebuild with `roaas offers build`, no --rehearsal"
+    pricing = json.loads((dev / "pricing.json").read_text())
+    cfg = ct.adapter_config(DRONE, api, "PLACEHOLDER", {"deliverWithinSec": int(pricing["deliver_within_sec"])})
+    assert json.loads((dev / "seller.json").read_text()) == json.loads(ct.dumps(cfg))
 
 
 def variants(made, signer):

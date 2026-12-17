@@ -59,8 +59,28 @@ or the room is dark: PX4 answers, but has no position), "the pilot's transmitter
 
 ## 3. The second agent (once the drone's job API exists)
 
-The drone's job API is `roaas-starling` (production) or `roaas-starling-staging`; its lab token comes from the
-administrator, as the CR3A's did.
+The drone's job API is `roaas-starling` (production, D45) or `roaas-starling-staging`; its lab token comes from the
+administrator, as the CR3A's did. The production signing key was made before the first start (2026-12-17), so that its
+fingerprint could go into the terms first:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from roaas.core import signing; s = signing.make_signer('software', r'C:\roaas\keys-starling'); print(signing.fingerprint(s.public_key()))"
+```
+
+It makes the key only if the folder holds none; otherwise it prints the existing key's fingerprint. Production's is
+`2191fe903c9a0d41540c88e8ed6b5e00cbd34b3e15ba0223c254e05ac86bade2` (D45).
+
+The key folder inherits `C:\roaas`'s permissions, under which every user of the PC may read the key. Keep it to the
+user the agent runs as, SYSTEM and Administrators (by SID, so it works in any Windows language), then check both lines:
+
+```powershell
+icacls C:\roaas\keys-starling /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+icacls C:\roaas\keys-starling
+icacls C:\roaas\keys-starling\recorder_key.pem
+```
+
+Neither may list `Users` or `Authenticated Users`. If the file still does, `icacls
+C:\roaas\keys-starling\recorder_key.pem /reset` makes it take the folder's. The CR3A's `C:\roaas\keys` can get the same.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File C:\roaas\scripts\windows\save-lab-token.ps1 -Robot modalai_starling_2

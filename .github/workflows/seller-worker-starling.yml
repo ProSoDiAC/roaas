@@ -1,0 +1,97 @@
+# Deploys the drone's production seller Worker `roaas-seller-starling` (D45): Crow's own seller Worker (D33) on our
+# Cloudflare account, from GitHub, never from a personal computer (D29), with the drone's production terms
+# (crow/devices/modalai_starling_2/seller.json and template.json, pinned to the drone's own signing key on the mini PC).
+# It keeps the drone's selling key, answers Crow's request inbox (manual approval on its /inbox page, or by email
+# through the job API, D35) and quotes, offers and delivers through the drone's job API `roaas-starling`.
+# The CR3A's seller Worker (seller-worker.yml) is untouched: another Worker, another selling key, another Crow pin.
+#
+# Run by hand only: Actions -> "Seller Worker (drone)" -> Run workflow, type DEPLOY DRONE SELLER.
+#   - make_key, the first time only: makes the drone's selling key (HOLDBACK_KEY) in memory if the Worker has none; its
+#     address is printed and becomes the payout address. Then set the repository variable STARLING_SELLER_PAYOUT to it.
+#   - Run again after a change to crow/devices/modalai_starling_2/seller.json, its template.json or the pins below.
+#
+# Repository variables: SELLER_OWNER (the same owner address as the CR3A's), STARLING_SELLER_PAYOUT (after the first
+# run). Repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (as deploy.yml), and the Worker's credentials,
+# uploaded on every run: STARLING_ADAPTER_KEY (= the drone job API's ADAPTER_KEY), STARLING_QUOTE_CREDENTIALS,
+# STARLING_INBOX_APPROVERS.
+name: Seller Worker (drone)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY DRONE SELLER"
+        required: true
+        type: string
+      make_key:
+        description: "First run only: make the drone's selling key if the Worker has none"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seller-worker-starling
+  cancel-in-progress: false
+
+env:
+  # The Crow commit the drone's staging pair runs, where a field_survey deal was Released (D44): Crow main of
+  # 2026-12-05 (T-672: it asks again after a 503 or 429, which matters for a drone that is "not ready" whenever the
+  # pilot's transmitter is off; T-666: a refusal's reason reaches the buyer). Its Worker file is built by Crow's
+  # `pnpm build` and matches the one crow.direct served then. The CR3A's production seller stays at 17ab3bcf.
+  CROW_COMMIT: b2186768f8069cfd3154369acd0d21e64bf0dda9
+  WORKER_SHA256: 70021d52311b70485a5050d7f047d8d3aad5373d2e46644793e4ccdbd394e092
+  WRANGLER: wrangler@4.151.3
+  CROW_OPERATORS: https://api.crow.direct,https://api2.crow.direct
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  deploy:
+    if: github.repository == 'matteopiccadaci/roaas' && inputs.confirm == 'DEPLOY DRONE SELLER'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+      - name: The drone's production terms exist and are not rehearsal terms
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib
+          d = pathlib.Path("crow/devices/modalai_starling_2")
+          cfg, tmpl = json.loads((d / "seller.json").read_text()), json.loads((d / "template.json").read_text())
+          assert cfg["sellerApi"]["baseUrl"] == "https://roaas-starling.roaas-cloud.workers.dev/", cfg["sellerApi"]["baseUrl"]
+          assert "rehearsal" not in json.dumps(tmpl).lower(), "rehearsal terms: build them without --rehearsal"
+          print("production terms for", cfg["sellerApi"]["baseUrl"])
+          EOF
+      - name: Crow at the pinned commit
+        uses: actions/checkout@v5
+        with:
+          repository: crow-direct/crow
+          ref: ${{ env.CROW_COMMIT }}
+          path: .crow-src
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.x"                               # Crow needs >= 22.18 (TypeScript run as is)
+      - name: Build Crow (its examples import the built packages)
+        run: |
+          corepack enable
+          cd .crow-src && corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - name: Deploy roaas-seller-starling (and, the first time, make its selling key)
+        env:
+          CROW_SRC: ${{ github.workspace }}/.crow-src
+          SELLER_HOST: roaas-seller-starling.roaas-cloud.workers.dev
+          SELLER_NAME: roaas-starling
+          SELLER_CONFIG: crow/devices/modalai_starling_2/seller.json
+          PATCH_INBOX_FETCH: "1"                             # Crow's inbox fetch on Cloudflare, until Crow's fix (Q15)
+          PATCH_INBOX_JOURNAL: "1"                           # WORKAROUND: the inbox journal kept across restarts, until Crow's fix (Q15, D37)
+          SELLER_OWNER: ${{ vars.SELLER_OWNER }}
+          SELLER_PAYOUT: ${{ vars.STARLING_SELLER_PAYOUT }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ROAAS_JOB_API_KEY: ${{ secrets.STARLING_ADAPTER_KEY }}
+          QUOTE_CREDENTIALS: ${{ secrets.STARLING_QUOTE_CREDENTIALS }}
+          INBOX_APPROVERS: ${{ secrets.STARLING_INBOX_APPROVERS }}
+        run: node scripts/seller-worker/deploy.mts "$RUNNER_TEMP/seller" ${{ inputs.make_key && '--make-key' || '' }}

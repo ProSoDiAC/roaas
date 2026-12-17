@@ -1,5 +1,6 @@
 # Secrets and private lab data: never commit
 keys/
+keys-*/
 secrets/
 .env
 .env.*
@@ -10,6 +11,7 @@ robot_info_cr3a.json
 
 # Recordings and deliveries (raw.bin and episodes stay in the lab)
 episodes/
+episodes-*/
 deliveries/
 raw.bin
 
