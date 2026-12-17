@@ -52,6 +52,15 @@ RECORDED = ("HEARTBEAT", "SYS_STATUS", "EXTENDED_SYS_STATE", "LOCAL_POSITION_NED
 RATES_HZ = {"LOCAL_POSITION_NED": 30, "ATTITUDE": 30, "EXTENDED_SYS_STATE": 5, "SYS_STATUS": 2, "BATTERY_STATUS": 1}
 
 
+def from_px4(msg) -> bool:
+    """A message from PX4 itself (component 1, or 0 from an older link), and for a heartbeat, from the autopilot: not
+    from a ground station, an onboard controller such as the lab PC or voxl-vision-hub, or our own heartbeat coming
+    back (on Windows, pymavlink's udpout listens on the port it sends to)."""
+    if msg.get_srcComponent() not in (1, 0):
+        return False
+    return not (msg.get_type() == "HEARTBEAT" and (msg.type in (6, 18) or msg.autopilot == MAV_AUTOPILOT_INVALID))
+
+
 def mode_of(custom_mode: int) -> tuple[int, int]:
     return (custom_mode >> 16) & 0xFF, (custom_mode >> 24) & 0xFF
 
@@ -118,9 +127,20 @@ class Link:
         PX4 for the recorded messages at RATES_HZ (a flight); without it, only listen (the probe). `wait_state`
         False: return after the heartbeat, and let the caller name what PX4 does not send (the probe)."""
         self.writer.start()                                    # our heartbeat first: udpout needs us to speak first
-        hb = self.m.wait_heartbeat(timeout=timeout_s)
-        if hb is None:
-            raise Fault(f"no heartbeat from PX4 in {timeout_s:g} s")
+        end = time.monotonic() + timeout_s
+        while True:                                            # PX4's heartbeat, not any heartbeat
+            left = end - time.monotonic()
+            if left <= 0:
+                raise Fault(f"no heartbeat from PX4 in {timeout_s:g} s")
+            try:
+                hb = self.m.recv_match(type="HEARTBEAT", blocking=True, timeout=left)
+            except OSError:                                    # Windows: a "port unreachable" comes back as an error
+                time.sleep(0.05)                               # on the next read (WSAECONNRESET); keep waiting
+                continue
+            if hb is None:
+                raise Fault(f"no heartbeat from PX4 in {timeout_s:g} s")
+            if from_px4(hb):
+                break
         self.reader.start()
         if set_rates:
             for name, hz in RATES_HZ.items():
@@ -182,11 +202,9 @@ class Link:
             if msg is None:
                 continue
             name = msg.get_type()
-            if name not in RECORDED or msg.get_srcComponent() not in (1, 0):
+            if name not in RECORDED or not from_px4(msg):
                 continue
             now = self.clock()
-            if name == "HEARTBEAT" and msg.type in (6, 18):    # a GCS or an onboard controller, not the autopilot
-                continue
             with self.lock:
                 s = self.state
                 if name == "HEARTBEAT":

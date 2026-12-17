@@ -142,34 +142,39 @@ def _free_udp_port() -> int:
         return s.getsockname()[1]
 
 
-def _px4_without_position(port: int, stop: threading.Event) -> None:
+def _px4_without_position(port: int, stop: threading.Event, heartbeat=(2, 12)) -> None:
     """A PX4 whose VIO fails: heartbeat, SYS_STATUS (transmitter linked, battery 34 %) and the landed state, but no
-    LOCAL_POSITION_NED. It answers the address it last heard, as voxl-mavlink-server does."""
+    LOCAL_POSITION_NED, sent every 0.1 s to a link listening on `port`. A plain socket on a port of its own: on Windows
+    pymavlink's udpout listens on the port it sends to, so a fake and a link on one loopback port would hear
+    themselves. `heartbeat`: (type, autopilot) of its heartbeat; (18, 8) is an onboard controller, not PX4."""
+    import socket
     from pymavlink import mavutil
-    m = mavutil.mavlink_connection(f"udpin:127.0.0.1:{port}", source_system=1, source_component=1)
-    heard = False
-    try:
+    mav = mavutil.mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+    rc = FL.SENSOR_RC | FL.PREARM_OK
+    msgs = [mav.heartbeat_encode(*heartbeat, 0, 0, 3), mav.sys_status_encode(rc, rc, rc, 0, 6690, 56, 34, 0, 0, 0, 0, 0, 0),
+            mav.extended_sys_state_encode(0, FL.LANDED_ON_GROUND)]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
+        out.bind(("127.0.0.1", 0))
         while not stop.is_set():
-            heard = heard or m.recv_match(blocking=True, timeout=0.1) is not None
-            if heard:
-                m.mav.heartbeat_send(2, 12, 0, 0, 3)            # a quadrotor, PX4, disarmed, standby
-                rc = FL.SENSOR_RC | FL.PREARM_OK
-                m.mav.sys_status_send(rc, rc, rc, 0, 6690, 56, 34, 0, 0, 0, 0, 0, 0)
-                m.mav.extended_sys_state_send(0, FL.LANDED_ON_GROUND)
+            for m in msgs:
+                out.sendto(m.pack(mav), ("127.0.0.1", port))
+            stop.wait(0.1)
+
+
+def _listen_to(heartbeat=(2, 12), timeout_s=1.0):
+    port, stop = _free_udp_port(), threading.Event()
+    px4 = threading.Thread(target=_px4_without_position, args=(port, stop, heartbeat), daemon=True)
+    px4.start()
+    try:
+        return FL.listen(f"udpin:127.0.0.1:{port}", timeout_s=timeout_s)
     finally:
-        m.close()
+        stop.set()
+        px4.join(2)
 
 
 def test_the_probe_names_what_px4_does_not_send():
     pytest.importorskip("pymavlink")
-    port, stop = _free_udp_port(), threading.Event()
-    px4 = threading.Thread(target=_px4_without_position, args=(port, stop), daemon=True)
-    px4.start()
-    try:
-        s = FL.listen(f"udpout:127.0.0.1:{port}", timeout_s=1.0)
-    finally:
-        stop.set()
-        px4.join(2)
+    s = _listen_to()
     lim = FL.Limits(space_mm=[[0, 5000], [-1500, 1500], [0, 2000]])
     why = FL.ready(s, lim, s.heartbeat_s)
     # MAVLink works: the probe names the missing position, and still reads the transmitter and the battery
@@ -179,8 +184,39 @@ def test_the_probe_names_what_px4_does_not_send():
 
 def test_the_probe_without_a_drone():
     pytest.importorskip("pymavlink")
-    with pytest.raises(FL.Fault, match="no heartbeat"):
+    # nobody on the port; on Windows the link hears its own heartbeat there, which is not PX4's
+    with pytest.raises(FL.Fault, match="no heartbeat from PX4"):
         FL.listen(f"udpout:127.0.0.1:{_free_udp_port()}", timeout_s=0.5)
+
+
+def test_a_heartbeat_that_is_not_px4s_is_no_drone():
+    pytest.importorskip("pymavlink")
+    # an onboard controller (voxl-vision-hub, another lab PC) answers, PX4 does not
+    with pytest.raises(FL.Fault, match="no heartbeat from PX4"):
+        _listen_to(heartbeat=(18, 8), timeout_s=0.5)
+
+
+def test_the_link_waits_through_a_windows_udp_reset():
+    pytest.importorskip("pymavlink")
+    from pymavlink import mavutil
+    mav = mavutil.mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+    hb = mav.heartbeat_encode(2, 12, 0, 0, 3)
+    hb.pack(mav)                                       # gives it its header: system 1, component 1
+    link = FL.Link(f"udpin:127.0.0.1:{_free_udp_port()}", say=lambda *_: None)
+    calls = []
+
+    def recv_match(**kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            raise ConnectionResetError(10054, "WSAECONNRESET")   # Windows, after an ICMP "port unreachable"
+        return hb
+
+    link.m.recv_match = recv_match
+    try:
+        link.open(1.0, set_rates=False, wait_state=False)
+    finally:
+        link.close()
+    assert len(calls) >= 2 and calls[1]["type"] == "HEARTBEAT"
 
 
 # --- the flight against the fake PX4 (virtual time: instant, the same every time) --------------------------------
