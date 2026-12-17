@@ -53,7 +53,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
   - **the drone's job API `roaas-starling` (D45)**, deployed beside `roaas` by the same workflow (variable
     `STARLING_LIVE`), selling `field_survey` at 100 tUSDC + 2/s with terms signed by the drone's own key on the mini PC
     (`2191fe90…ade2`). Its seller Worker `roaas-seller-starling` (Crow `b2186768` + both patches, workflow "Seller
-    Worker (drone)") is not made yet, and the drone's agent is not on the mini PC yet.
+    Worker (drone)", run 50045788364) is live: card `roaas-starling`, selling address = payout
+    `0x2ecdf1b42a85a2a6ad86966346f19a9caba60939`. The drone's agent is not on the mini PC yet.
 - **One proposal at a time.** Crow's seller Worker at `17ab3bcf` drops a request for good, and tells the buyer
   nothing, when our quote fails: the agent off, the arm busy with another run (`ready` is false, 503), an order outside
   the limits, an `options.offerPrice`. Start the agent before any proposal, and run no self-test during a buyer's test.
@@ -87,8 +88,7 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 ## Next steps and who does them
 
 1. **The user, for the drone's production (D45):** `RESEND_API_KEY` and `NOTIFY_TO` on `roaas-starling` in the
-   Cloudflare dashboard; the yes for "Seller Worker (drone)" with `make_key` (then the variable
-   `STARLING_SELLER_PAYOUT`); the lab token on the mini PC (`save-lab-token.ps1 -Robot modalai_starling_2`); the key
+   Cloudflare dashboard; the lab token on the mini PC (`save-lab-token.ps1 -Robot modalai_starling_2`); the key
    folder's permissions (`docs/devices/modalai_starling_2/minipc.md`, point 3).
 2. **Agent, after Rafa's test, staging first:** the cloud fixes left from the 2026-12-09 bug hunt, among them a failed
    job that keeps one of the three queue slots for three days, and `roaas ops retry` on a job the agent still holds.

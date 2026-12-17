@@ -929,7 +929,9 @@ now, so that only the flights are left for January 2027.
   are set by the user in the Cloudflare dashboard, as for `roaas`.
 - **Seller Worker `roaas-seller-starling`:** workflow "Seller Worker (drone)" (`seller-worker-starling.yml`), by hand;
   `make_key` the first time makes its own selling key, whose address is the payout (repository variable
-  `STARLING_SELLER_PAYOUT`); the owner is the CR3A's owner address. Card name `roaas-starling`.
+  `STARLING_SELLER_PAYOUT`); the owner is the CR3A's owner address. Card name `roaas-starling`. Made on 2026-12-17
+  (run 50045788364): selling address = payout `0x2ecdf1b42a85a2a6ad86966346f19a9caba60939`, configuration
+  `410a5761…`, patched Worker `5c4e165a…`.
 - **Crow `b2186768`, with both patches** (Q15, D37): the commit of the drone's staging, where a `field_survey` deal was
   Released (D44). It asks again after a 503 (T-672), which matters for a drone that is "not ready" whenever the pilot's
   transmitter is off; at `17ab3bcf` such a proposal would be dropped for good. The CR3A's seller stays at `17ab3bcf`.
