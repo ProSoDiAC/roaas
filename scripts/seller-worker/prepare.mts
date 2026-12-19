@@ -42,7 +42,7 @@ if (sha !== SELLER_WORKER_SHA256 || sha !== need('WORKER_SHA256')) {
   throw new Error(`site/seller-worker.mjs is ${sha}; Crow's pin is ${SELLER_WORKER_SHA256}, ours ${process.env.WORKER_SHA256}: nothing written`);
 }
 
-// 1b. Until Crow pins a fix (Q15): staging since 2026-12-03 (D34), production too by the user's decision (D33). Crow's InboxReader returns the global fetch from a getter and
+// 1b. For a Crow from before 34531262 (2026-12-19, Crow's own fix, D46): no workflow sets it since then. Crow's InboxReader returns the global fetch from a getter and
 // calls it as a method (`this.get(url)`); Cloudflare refuses a fetch called on another object ("Illegal invocation"),
 // so the Worker never reads the inbox (found on 2026-12-03 with the staging log). PATCH_INBOX_FETCH=1 replaces that one
 // line with a plain call. The pin above is checked on Crow's file first; the patched file's hash is reported.
@@ -52,10 +52,13 @@ if (patched) {
   const from = 'get get() {\n\t\treturn this.o.fetch ?? fetch;';
   const to = 'get get() {\n\t\treturn this.o.fetch ?? ((...a) => fetch(...a));';
   const text = worker.toString('utf8');
+  if (text.includes('this.get = (...a) => (o.fetch ?? fetch)(...a);')) throw new Error('PATCH_INBOX_FETCH: this Worker file calls fetch correctly already (Crow 34531262): drop the patch (D46)');
   if (text.split(from).length !== 2) throw new Error('PATCH_INBOX_FETCH: the line to patch is not (once) in this Worker file: nothing written');
   body = Buffer.from(text.replace(from, to), 'utf8');
 }
-// 1c. WORKAROUND for Q15 (2), until Crow stores the inbox journal itself (D37). Crow's journalStore
+// 1c. WORKAROUND for Q15 (2) on a Crow from before 34531262 (D37). Since 34531262 Crow stores the inbox journal itself,
+// under the same "inbox:<request id>" keys, so a Durable Object keeps its entries across the move; no workflow sets
+// it since then (D46). Before that, Crow's journalStore
 // (apps/hosted-sellers/src/worker.ts, used by apps/own-seller) keeps deals, quotes and mandatesSeen in the Durable Object,
 // but not journal.inbox. The object restarts about every 50 s when idle, so every unexpired request is read and priced
 // again: an answered request comes back pending, a refused one is declined to the buyer again (T-666), and the quotes
@@ -65,7 +68,7 @@ if (patched) {
 const journalPatched = process.env.PATCH_INBOX_JOURNAL === '1';
 if (journalPatched) {
   let text = body.toString('utf8');
-  if (text.includes('prefix: "inbox:"')) throw new Error('PATCH_INBOX_JOURNAL: this Worker file already reads "inbox:" keys: Crow may store the inbox now; check and drop the patch (D37)');
+  if (text.includes('prefix: "inbox:"') || text.includes('const INBOX = "inbox:";')) throw new Error('PATCH_INBOX_JOURNAL: this Worker file already reads "inbox:" keys: Crow may store the inbox now; check and drop the patch (D37)');
   const edits: Array<[string, string]> = [
     ['if (deals.size === 0 && quotes.size === 0 && mandates === void 0) return void 0;',
       'const inboxRows = await storage.list({ prefix: "inbox:" }); /* ROaaS D37 */\n' +

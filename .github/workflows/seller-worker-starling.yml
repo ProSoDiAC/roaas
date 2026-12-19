@@ -37,12 +37,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The Crow commit the drone's staging pair runs, where a field_survey deal was Released (D44): Crow main of
-  # 2026-12-05 (T-672: it asks again after a 503 or 429, which matters for a drone that is "not ready" whenever the
-  # pilot's transmitter is off; T-666: a refusal's reason reaches the buyer). Its Worker file is built by Crow's
-  # `pnpm build` and matches the one crow.direct served then. The CR3A's production seller stays at 17ab3bcf.
-  CROW_COMMIT: b2186768f8069cfd3154369acd0d21e64bf0dda9
-  WORKER_SHA256: 70021d52311b70485a5050d7f047d8d3aad5373d2e46644793e4ccdbd394e092
+  # Crow main of 2026-12-19 (D46): Crow fixed both Q15 problems itself (34531262: the inbox fetch on Cloudflare,
+  # the inbox journal across restarts), so our two patches are gone; sealed notes on /inbox, GET and POST /notes.
+  # Its Worker file is built by Crow's `pnpm build` and matches the one crow.direct serves.
+  CROW_COMMIT: 527059fcbc016628ae34cb44f4f149c4bb7de07e
+  WORKER_SHA256: dba9ac035f1aaf072fc1a5df1ad4684c2dfcf7a455bb309b30aa0c477a7da558
   WRANGLER: wrangler@4.151.3
   CROW_OPERATORS: https://api.crow.direct,https://api2.crow.direct
   WRANGLER_SEND_METRICS: "false"
@@ -85,8 +84,6 @@ jobs:
           SELLER_HOST: roaas-seller-starling.roaas-cloud.workers.dev
           SELLER_NAME: roaas-starling
           SELLER_CONFIG: crow/devices/modalai_starling_2/seller.json
-          PATCH_INBOX_FETCH: "1"                             # Crow's inbox fetch on Cloudflare, until Crow's fix (Q15)
-          PATCH_INBOX_JOURNAL: "1"                           # WORKAROUND: the inbox journal kept across restarts, until Crow's fix (Q15, D37)
           SELLER_OWNER: ${{ vars.SELLER_OWNER }}
           SELLER_PAYOUT: ${{ vars.STARLING_SELLER_PAYOUT }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

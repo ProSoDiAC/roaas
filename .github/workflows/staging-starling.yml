@@ -37,11 +37,11 @@ concurrency:
 
 env:
   STAGING_API: https://roaas-starling-staging.roaas-cloud.workers.dev
-  # Crow main of 2026-12-05 (T-672: asks again after a 503 or 429; T-666: a refusal's reason reaches the buyer). Its
-  # Worker file is built by Crow's `pnpm build` (T-680) and matches the one crow.direct serves. Ahead of production
-  # (seller-worker.yml, still 17ab3bcf): staging tries a Crow commit first (D36).
-  CROW_COMMIT: b2186768f8069cfd3154369acd0d21e64bf0dda9
-  WORKER_SHA256: 70021d52311b70485a5050d7f047d8d3aad5373d2e46644793e4ccdbd394e092
+  # Crow main of 2026-12-19 (D46): Crow fixed both Q15 problems itself (34531262: the inbox fetch on Cloudflare,
+  # the inbox journal across restarts), so our two patches are gone; sealed notes on /inbox, GET and POST /notes.
+  # Its Worker file is built by Crow's `pnpm build` and matches the one crow.direct serves.
+  CROW_COMMIT: 527059fcbc016628ae34cb44f4f149c4bb7de07e
+  WORKER_SHA256: dba9ac035f1aaf072fc1a5df1ad4684c2dfcf7a455bb309b30aa0c477a7da558
   WRANGLER: wrangler@4.151.3
   CROW_OPERATORS: https://api.crow.direct,https://api2.crow.direct
   WRANGLER_SEND_METRICS: "false"
@@ -109,8 +109,6 @@ jobs:
           SELLER_HOST: roaas-seller-starling-staging.roaas-cloud.workers.dev
           SELLER_NAME: roaas-starling-staging
           SELLER_CONFIG: staging/starling/crow/seller.json
-          PATCH_INBOX_FETCH: "1"                             # Crow's inbox fetch on Cloudflare, until Crow's fix (Q15)
-          PATCH_INBOX_JOURNAL: "1"                           # WORKAROUND: the inbox journal kept across restarts, until Crow's fix (Q15, D37)
           SELLER_OWNER: ${{ vars.SELLER_OWNER }}
           SELLER_PAYOUT: ${{ vars.STARLING_STAGING_SELLER_PAYOUT }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
