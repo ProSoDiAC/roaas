@@ -30,10 +30,10 @@ against deterministic checks; the payment is released only if they pass.
   files in `crow/devices/modalai_starling_2/`).
   `tests/test_devices.py` keeps device code out of the service.
 
-The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D44);
+The design is in `docs/ARCHITECTURE.md`; every decision, with its reason, in `docs/decisions.md` (D1–D46);
 questions for Crow and their answers in `docs/questions-for-crow.md`.
 
-## Status (2026-12-17)
+## Status (2026-12-19)
 
 | Phase | State |
 | --- | --- |
@@ -45,24 +45,28 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 - **What runs in production:**
   - the job API from `main` (deployed by `.github/workflows/deploy.yml`);
-  - the seller Worker `roaas-seller`: Crow `17ab3bcf` with two patches of ours, `PATCH_INBOX_FETCH` (Q15 (1)) and
-    `PATCH_INBOX_JOURNAL` (Q15 (2), D37). Staging's seller Worker pins Crow `b2186768` (D36);
+  - the seller Worker `roaas-seller`: Crow `527059fc` as Crow builds it, no patches (D46: Crow fixed both Q15
+    problems). Every seller Worker, staging's and the drone's included, pins that commit;
   - the CR3A's lab agent on the mini PC: email approval, as `C:\roaas\approval-mode.txt` says (D35; the user keeps
     it so, 2026-12-17); on-site without that file. Run `roaas agent` in one window only: two agents with the same
     token replace each other endlessly;
   - **the drone's job API `roaas-starling` (D45)**, deployed beside `roaas` by the same workflow (variable
     `STARLING_LIVE`), selling `field_survey` at 100 tUSDC + 2/s with terms signed by the drone's own key on the mini PC
-    (`2191fe90…ade2`). Its seller Worker `roaas-seller-starling` (Crow `b2186768` + both patches, workflow "Seller
-    Worker (drone)", run 50045788364) is live: card `roaas-starling`, selling address = payout
+    (`2191fe90…ade2`). Its seller Worker `roaas-seller-starling` (Crow `527059fc` since run 50507777752, workflow
+    "Seller Worker (drone)") is live: card `roaas-starling`, selling address = payout
     `0x2ecdf1b42a85a2a6ad86966346f19a9caba60939`. The drone's agent is not on the mini PC yet.
-- **One proposal at a time.** Crow's seller Worker at `17ab3bcf` drops a request for good, and tells the buyer
-  nothing, when our quote fails: the agent off, the arm busy with another run (`ready` is false, 503), an order outside
-  the limits, an `options.offerPrice`. Start the agent before any proposal, and run no self-test during a buyer's test.
-- **Crow at `dd375116`** (2026-12-17) checked (D45; `cea63db9` in D43): schema 0.28 is additive (a new
-  `files_present` check), and both Q15 problems are still there, so both patches stay. Build Crow with `corepack pnpm`
-  (it pins pnpm 12). **Our deals are public only:** since T-207 a buyer may ask for a private deal, whose sealed
-  terms hide the order from our job API. `scripts/seller-worker/prepare.mts` sets `disclosure: "public"` whenever the
-  pinned Crow takes the field; today's seller Workers (`17ab3bcf`, `b2186768`) predate it and offer public terms only.
+- **Sealed notes (D46):** a buyer or Crow may write to a seller's address; each seller Worker opens them itself
+  (only it holds the selling key) and shows them on its `/inbox` page, with a reply box (`GET /notes`, `POST /notes`
+  under the approval credential; `docs/OPERATOR.md`). Never run Crow's `examples/note.ts` with a seller's key: nobody
+  has a copy, by design (D33). No email announces a note yet.
+- **One proposal at a time.** When our quote fails (the agent off, the arm busy with another run: `ready` is false,
+  503 with `Retry-After: 900`), Crow's seller Worker asks again at most 5 times while the request lasts, then drops it
+  and tells the buyer nothing; an order outside the limits is declined with the reason (T-672, T-666, since D46 in
+  production too). Start the agent before any proposal, and run no self-test during a buyer's test.
+- **Crow at `527059fc`** (2026-12-19) checked (D46; `dd375116` in D45): schema 0.28, Q15 fixed by Crow (`34531262`),
+  sealed notes. Build Crow with `corepack pnpm` (it pins pnpm 12). **Our deals are public only:** since T-207 a buyer
+  may ask for a private deal, whose sealed terms hide the order from our job API; `scripts/seller-worker/prepare.mts`
+  sets `disclosure: "public"` (D43), and `prepared.json` says so.
 - **Approval (D27, D35):**
   - `--approval on-site` (the default): `ENABLE <code>` at the arm for each job.
   - `--approval email` (D35): no ENABLE; the operator approves each job from a one-time link in an email (a proposal
@@ -93,8 +97,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 2. **Agent, after Rafa's test, staging first:** the cloud fixes left from the 2026-12-09 bug hunt, among them a failed
    job that keeps one of the three queue slots for three days, and `roaas ops retry` on a job the agent still holds.
 3. **The user's yes:** quote reuse (branch `quote-reuse`, the same ask gets the same quote; on staging only).
-4. **When Crow fixes Q15 (2):** production's seller Worker moves to Crow's current commit and the patches go (D37's
-   steps); `prepare.mts` then adds `disclosure: "public"` by itself (D43): check `prepared.json` says so.
+4. **Rafa's first note (D46)** shows on `roaas-seller`'s `/inbox` by itself once Crow's 24 h rule drops the old
+   entry (2026-12-20), or at once if he sends it again.
 5. **Before a run with nobody at the arm:** D27's list.
 6. **Agent:**
    - the drone (D42, D44, D45): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:

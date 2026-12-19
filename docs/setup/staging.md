@@ -67,10 +67,9 @@ day.
 - **The approval answer** comes back with the time the seller Worker took to sign the offer. A CPU-limit error
   (Workers Free plan, 10 ms) shows there as HTTP 503.
 - **Nothing here reaches production:** other Workers, other credentials, another selling key, another signing key.
-- **Known issues (Q15).** The staging seller Worker carries a one-line patch to Crow's code so that it can read the
-  inbox on Cloudflare (`PATCH_INBOX_FETCH`). Crow's Worker forgets its inbox entries whenever its Durable Object
-  restarts (about every 50 s when idle), so an answered request can show up again on `/inbox` while it has not
-  expired: answer each request once.
+- **Q15 is fixed by Crow** (`34531262`, D46): the staging seller Workers run Crow's code unpatched, read the inbox
+  on Cloudflare and keep their inbox entries across restarts, so each request is handled once. They also take sealed
+  notes (`/inbox`, `GET /notes`, `POST /notes`): the two staging sellers can write to each other.
 - **Watching everything** (four terminals, from the repository; the tokens are read from the backup file, never
   printed):
   ```bash

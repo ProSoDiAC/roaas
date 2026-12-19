@@ -196,7 +196,7 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Done in Crow (T-672, `382e49dd`, 2026-12-03; checked at `b2186768`, D36):** when our quote answers **503 or 429**
   to an inbox request, the seller tool now asks again after `Retry-After` (10 to 900 s, 30 s without the header), at
   most 5 times while the request lasts, then ignores it. Our job API sends `Retry-After: 900` on every 503 (D36). Not
-  in `17ab3bcf`: it applies once the pin moves.
+  in `17ab3bcf`: it applies once the pin moves. In production since 2026-12-19 (Crow `527059fc`, D46).
 - **Date:** 2026-12-03 (Crow's change seen 2026-12-07)
 
 ## Q14. Crow's seller Worker on the Workers Free plan
@@ -216,6 +216,8 @@ Status values: `open`, `asked`, `answered`, `dropped`.
   longer in git: Crow's `pnpm build` writes them. Our build of `b2186768` is byte-identical to the file crow.direct
   serves (SHA-256 `70021d52…e092`), so a commit is still a reproducible pin. Staging moves to `b2186768`; production
   stays at `17ab3bcf` until after the 2026-12-09 tests.
+- **Pin (2026-12-19, D46):** Rafa pointed us at `527059fc` (Crow main, with his Q15 fixes and sealed notes); all four
+  of our seller Workers pin it (Worker file `dba9ac03…a558`, byte-identical to crow.direct's).
 - **Measured (2026-12-03, D34):** our staging seller Worker on the Free plan signed an offer and saw a deal to
   Released with no CPU-limit error (approval to signed offer 2.8 s, mostly network), and called our job API on the
   same `workers.dev` subdomain with no error 1042.
@@ -239,7 +241,7 @@ Status values: `open`, `asked`, `answered`, `dropped`.
      online, otherwise ignored), `/requests` loses its history, and an approved request could be approved twice.
 - **Ask:** a fix for both, and the commit to pin. Until then both our Workers (staging and, since 2026-12-03,
   production) carry the one-line fix of (1) (`PATCH_INBOX_FETCH`).
-- **Status:** to send
+- **Status:** fixed by Crow (`34531262`, 2026-12-19); our patches gone (D46)
 - **Still open on Crow's main at `b2186768` (2026-12-05, checked 2026-12-07):** both problems. `InboxReader` still
   returns the global `fetch` from `get get()`, and `journalStore` (`apps/hosted-sellers/src/worker.ts`) still keeps no
   `journal.inbox`. Since T-672 the inbox journal also holds a request's retry state (`waiting`, `attempts`,
@@ -258,5 +260,10 @@ Status values: `open`, `asked`, `answered`, `dropped`.
 - **Still open at `dd375116` (2026-12-17, checked the same day, D45):** both problems. `seller-inbox.ts` now reads
   every page of the inbox (crow#1254) but still calls `this.get(url)`; both of our patches apply to that commit's
   Worker (`958f6cbb…`).
-- **Answer:**
-- **Date:**
+- **Answer:** Rafa, 2026-12-19 (with our report of 2026-12-18): fixed. `34531262` ("A seller's Worker reads its
+  inbox, and remembers what it answered"): `InboxReader` keeps `this.get = (...a) => (o.fetch ?? fetch)(...a)`, and
+  `journalStore` stores `journal.inbox` under `inbox:<request id>`, the same keys as our D37 patch, and deletes the
+  entries the adapter drops (24 h after a request's expiry). A request whose offer exists is marked offered, not
+  priced again. Checked on staging (CR3A and drone, Released on Sepolia; the entries survive restarts) and moved to
+  production on 2026-12-19, without our patches (D46).
+- **Date:** 2026-12-19

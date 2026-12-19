@@ -207,5 +207,5 @@ the cell will come later. What is still missing before a run with nobody at the 
 4. **Its rules:** `policies/<robot>.json` in `roaas-ops`, committed.
 5. **Its Crow files:** `roaas offers build`, for its template and adapter settings.
 
-Details: `docs/ARCHITECTURE.md` (design), `docs/decisions.md` (D1–D40, the reasons), `docs/OPERATOR.md`
+Details: `docs/ARCHITECTURE.md` (design), `docs/decisions.md` (D1–D46, the reasons), `docs/OPERATOR.md`
 (the operator's day).

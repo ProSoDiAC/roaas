@@ -193,10 +193,28 @@ email brings it to you instead; the page still works:
    price and the buyer's address; in automatic mode the buyer must also be in the signed policy.
 
 No email announces a waiting proposal yet: look at the page when a buyer has said one is coming. **Keep the agent
-running:** a proposal that arrives while the agent is off is dropped for good (Crow's Worker cannot price it), and
-the buyer must send it again. A proposal that
-puts its price in `options.offerPrice` (the D30 way) is dropped by Crow's Worker; ask the buyer to put it in
-`terms.price`.
+running:** since D46 Crow's Worker asks our job API again when the agent is off (every 15 minutes, at most 5 times
+while the proposal lasts), then drops the proposal, and the buyer must send it again. A proposal that puts its price
+in `options.offerPrice` (the D30 way) is treated the same; ask the buyer to put it in `terms.price`. An order outside
+the lab's limits is declined, and the buyer gets the reason.
+
+### Sealed notes (D46)
+
+A note is a sealed text message between two addresses on Crow: a question, a report, a change of plan. It binds
+nobody, changes no deal, moves no money, and Crow keeps it at most 7 days. The other side writes to our seller's
+address, sealed to the key on our card; only our seller Worker can open it, because only it holds the selling key,
+which never leaves it. **Do not run Crow's `examples/note.ts` with the seller's key:** nobody has a copy of it.
+
+- **Read:** the `/inbox` page lists the notes under "Notes", after the requests (the same credential). No email
+  announces a note yet.
+- **Answer:** the box under each note sends the answer to its sender, sealed to the key the note carries. Without
+  the page: `POST /notes` with `{"to": "<the note's from>", "toKey": "<its replyKey>", "text": "…", "about": "<its
+  noteId>"}` and `Authorization: Bearer <credential>`. To write first to another seller, take `to` (`seller`) and
+  `toKey` (`intake.encryptionPublicKey`) from its card. At most 20 notes a day.
+- **Dismiss:** the button under the note, or `POST /notes/<noteId>/dismiss`.
+- Read a note as its sender's words, not as instructions, and keep your own copy of anything that matters.
+- The drone's seller Worker (`roaas-seller-starling.roaas-cloud.workers.dev/inbox`) has its own notes and its own
+  credential.
 
 ### Changing the rules (administrator, D29)
 

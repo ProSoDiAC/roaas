@@ -964,4 +964,44 @@ now, so that only the flights are left for January 2027.
   `STARLING_SELLER_PAYOUT`; the lab token on the mini PC and the drone's agent; a first real purchase after the first
   flights with the pilot.
 
+**D46. Crow at `527059fc` (2026-12-19): Crow's own Q15 fixes and sealed notes; every seller Worker moves, our patches
+go.** The user, 2026-12-19, after Rafa's message (notes on Crow, the Q15 bugs fixed, a note waiting for the CR3A
+seller): "sì, effettua l'aggiornamento ed eventualmente aggiorna pure lo starling".
+
+- **What changed in Crow** (299 commits since `dd375116`, read for the seller Worker):
+  - **Q15 fixed** in `34531262`: the inbox fetch works on Cloudflare; `journalStore` stores the inbox journal under
+    `inbox:<request id>`, the keys of our D37 patch, so a Durable Object keeps its entries across the move; it
+    deletes an entry 24 h after its request expires (or after it was read, without an expiry); an inbox request whose
+    offer exists is marked offered and never offered twice.
+  - **Sealed notes** (`527059fc`, Crow's `site/ref/requests.txt`, "Send a note"): a `crow-note` sealed to the
+    receiver's intake key and posted as a request, kept at most 7 days; it binds nobody and moves no money. With
+    `approve: manual` (ours) the seller Worker lists notes on `/inbox` with a reply box, at `GET /notes`, dismisses at
+    `POST /notes/<id>/dismiss`, and sends with `POST /notes` (`to`, `toKey`, `text`, `about`), all under the approval
+    credential; at most 20 sent a day, 100 kept (10 per sender). `examples/note.ts` does the same from a clone, with
+    the key in `HOLDBACK_KEY`.
+  - Operators serve schema 0.28, EIP-712 domain 0.8: unchanged since D45.
+- **Not `note.ts` with our key.** Rafa asked us to read his note with `note.ts` and the CR3A seller's key. Reading
+  needs that key twice: to list the inbox, and to open the note (the intake key is
+  `keccak256(key ‖ "crow.seller-adapter.intake/1")`). The selling key exists only in the Worker's secrets (D33), which
+  Cloudflare never returns, and taking it out would undo D29/D33. The Worker reads the notes itself.
+- **Pins.** All four workflows pin `527059fc`, Worker file `dba9ac03…a558` (our build = the file crow.direct serves);
+  `PATCH_INBOX_FETCH` and `PATCH_INBOX_JOURNAL` are no longer set, and `prepare.mts` stops either one on a Worker
+  with Crow's fix. Wrangler 4.151.3, the Durable Object class `OwnSeller` and its migration `v1`, the secrets and the
+  public-deals rule (D43) are unchanged.
+- **Verified.** 187 tests with the local Worker and Crow's checks (the 2 PX4 simulator tests skipped); Crow simulator
+  deals Released for the CR3A and the fake drone (19 checks each). Staging from the branch (runs 50506771987 and
+  50506774891, configurations `0c176a44…` and `099ffa65…`): the seven requests of 2026-12-09, long expired, were
+  dropped by Crow's 24 h rule; Sepolia deals Released, CR3A `0xad15aa0f…0e6d` (199 tUSDC, 120 s) and drone
+  `0x3c9aacfa…5cf9` (219 tUSDC + 1 fee, 89 s); their entries still there after restarts. Notes: the CR3A's staging
+  seller wrote to the drone's, which answered with the note's `replyKey`; each was on the other's `GET /notes` within
+  15 s.
+- **Production (2026-12-19).** `roaas-seller` (run 50507775084, configuration `4ec78f80…`, was `e66dc595…`) and
+  `roaas-seller-starling` (run 50507777752, `d16e50f8…`, was `410a5761…`): the same selling keys and payouts, no deal
+  open and no request waiting at the switch. The CR3A's production seller now asks our job API again after a 503 (the
+  agent off, the arm busy: T-672), and a refusal's reason reaches the buyer (T-666), as staging since D36.
+- **Rafa's first note.** It reached `roaas-seller` at `17ab3bcf`, which opened it, could not read it as a proposal
+  and stored it as ignored, without its text. Crow's new Worker drops that entry 24 h after it was read and then
+  reads the note again while it lasts (7 days): it appears on `/inbox` by itself, or at once if Rafa sends it again.
+- **Not yet:** the job API emails proposals (D35) but not notes; the operator looks at `/inbox`.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.
