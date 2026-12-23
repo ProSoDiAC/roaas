@@ -1043,6 +1043,7 @@ around a job.**
 - **Verified** on the fake arm and drone and the local Worker, with Crow's checks: 34 new tests, of which 32
   fail on the old code (13 only because the function they drive was not there); the other two hold what was already
   right. Q4 with a one-off run on shortened timers: email lost with the old code, sent with the new one. Crow simulator
-  deals Released for the CR3A and the fake drone.
+  deals Released for the CR3A and the fake drone. Staging from the branch (runs 51305475662 and 51305482261): Sepolia
+  deals Released, CR3A `0x5e2ac31b…f8cd` (199 tUSDC, 132 s) and drone `0x4c446176…36a7` (219 tUSDC, 87 s).
 
 Open questions for Crow are tracked in `questions-for-crow.md`.
