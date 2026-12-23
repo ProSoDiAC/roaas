@@ -99,7 +99,7 @@ class Seller:
 def start_worker(seller, folder, robot="dobot_cr3a", **extra):
     port = free_port()
     log = folder / "wrangler.log"
-    variables = {"INBOX_APPROVER": CREDENTIAL, "SELLER_URL": seller.url, "LAB_TOKEN": "t" * 40, "ADAPTER_KEY": "a" * 40, "ROBOT_ID": robot, **extra}
+    variables = {"INBOX_APPROVER": CREDENTIAL, "SELLER_URL": seller.url, "LAB_TOKEN": "t" * 40, "ADAPTER_KEY": "a" * 40, "ROBOT_ID": robot} | extra
     proc = subprocess.Popen(
         ["npx", "--no-install", "wrangler", "dev", "--port", str(port), "--ip", "127.0.0.1", "--inspector-port", str(free_port()),
          "--persist-to", str(folder / "state"), *[x for k, v in variables.items() for x in ("--var", f"{k}:{v}")]],

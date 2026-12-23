@@ -110,11 +110,9 @@ export class Lab extends DurableObject<Env> {
     // Files live here, not in R2: the Workers Free plan includes SQLite storage in Durable Objects.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS files (name TEXT, idx INTEGER, data BLOB, created_ms INTEGER,
       PRIMARY KEY (name, idx))`);
-    // The look for new messages needs a running alarm even if no job or agent ever sets one.
+    // The look for new messages needs its alarm even if nothing else ever sets one, or something set one for tomorrow.
     if (this.inboxConfigured()) {
-      ctx.blockConcurrencyWhile(async () => {
-        if (await ctx.storage.getAlarm() === null) await ctx.storage.setAlarm(Date.now() + 1000);
-      });
+      ctx.blockConcurrencyWhile(() => this.armAlarm(Math.max(Number(this.kvGet('notes_next_ms') ?? 0), Date.now() + 1000)));
     }
   }
 

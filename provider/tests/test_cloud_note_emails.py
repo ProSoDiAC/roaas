@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from test_cloud_inbox_page import SENDER, Seller, a_note, start_worker
+from test_cloud_local import call
 
 pytestmark = pytest.mark.skipif(os.environ.get("ROAAS_CLOUD_E2E") != "1", reason="set ROAAS_CLOUD_E2E=1")
 
@@ -50,15 +51,20 @@ def lab(tmp_path):
     """Starts the job API on the messages already waiting; no lab agent ever connects to it."""
     seller, resend, started = Seller(), Resend(), []
 
-    def start():
+    def start(**extra):
+        stop()
         proc, base = start_worker(seller, tmp_path, NOTES_EVERY_SEC="1", RESEND_API_KEY="re_test", RESEND_URL=resend.url,
-                                  NOTIFY_TO="operator@example.org", PUBLIC_BASE="https://lab.example")
+                                  NOTIFY_TO="operator@example.org", PUBLIC_BASE="https://lab.example", **extra)
         started.append(proc)
         return base
+
+    def stop():
+        while started:
+            proc = started.pop()
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(10)
     yield start, seller, resend
-    for proc in started:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(10)
+    stop()
     seller.server.shutdown()
     resend.server.shutdown()
 
@@ -95,6 +101,20 @@ def test_a_new_message_is_announced_once_and_without_its_text(lab):
     seller.down = False
     time.sleep(2.5)
     assert len(resend.emails) == 2
+
+
+def test_the_looks_start_even_with_a_later_alarm_already_set(lab):
+    """Found on staging: the daily clean-up's alarm was already there, a day ahead, and no look came before it."""
+    from websockets.sync.client import connect
+    start, seller, resend = lab
+    base = start(INBOX_APPROVER="", AGENT_GONE_SEC="3600")                        # an agent on duty: an alarm in an hour
+    ws = connect(f"ws{base[4:]}/api/lab/ws", additional_headers={"Authorization": "Bearer " + "t" * 40})
+    ws.send(json.dumps({"type": "hello", "fresh": True, "status": {"ready": True, "on_duty": True}}))
+    wait_for(lambda: json.loads(call(base, "GET", "/api/status", key=None)[1]).get("online"))
+    seller.notes[note_id(1)] = a_note(note_id(1), "hi", age_h=0)
+    start(AGENT_GONE_SEC="3600")
+    wait_for(lambda: resend.emails)
+    ws.close()
 
 
 def test_a_flood_of_messages_stops_at_ten_emails_a_day(lab):
