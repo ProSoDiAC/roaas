@@ -202,11 +202,10 @@ email brings it to you instead; the page still works:
 3. Once the buyer funds the offer, the job is approved at the arm as usual. The `funded` email shows the deal's own
    price and the buyer's address; in automatic mode the buyer must also be in the signed policy.
 
-No email announces a waiting proposal yet: look at the page when a buyer has said one is coming. **Keep the agent
-running:** since D46 Crow's Worker asks our job API again when the agent is off (every 15 minutes, at most 5 times
-while the proposal lasts), then drops the proposal, and the buyer must send it again. A proposal that puts its price
-in `options.offerPrice` (the D30 way) is treated the same; ask the buyer to put it in `terms.price`. An order outside
-the lab's limits is declined, and the buyer gets the reason.
+**Keep the agent running:** since D46 Crow's Worker asks our job API again when the agent is off (every 15 minutes, at
+most 5 times while the proposal lasts), then drops the proposal, and the buyer must send it again. A proposal that puts
+its price in `options.offerPrice` (the D30 way) is treated the same; ask the buyer to put it in `terms.price`. An order
+outside the lab's limits is declined, and the buyer gets the reason.
 
 ### Sealed notes (D46)
 
@@ -215,8 +214,9 @@ nobody, changes no deal, moves no money, and Crow keeps it at most 7 days. The o
 address, sealed to the key on our card; only our seller Worker can open it, because only it holds the selling key,
 which never leaves it. **Do not run Crow's `examples/note.ts` with the seller's key:** nobody has a copy of it.
 
-- **Read:** the `/inbox` page lists the notes under "Messages", after the requests (the same credential). No email
-  announces a note yet.
+- **Read:** the `/inbox` page lists the notes under "Messages", after the requests (the same credential). An email
+  announces each new note within about 5 minutes (D49): who wrote, when, until when it lasts and the page's address,
+  never the note's text. Notes that arrive together share one email, and at most 10 such emails go out a day.
 - **Answer:** the box under each note sends the answer to its sender, sealed to the key the note carries. Your
   answer stays under the note while the note lasts; an unsent draft stays in the browser. Without the page, to the
   seller Worker: `POST /notes` with `{"to": "<the note's from>", "toKey": "<its replyKey>", "text": "…", "about": "<its

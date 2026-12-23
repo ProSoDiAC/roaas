@@ -31,6 +31,8 @@ export interface Env {
   PUBLIC_BASE?: string;
   RETENTION_DAYS?: string;
   RESEND_API_KEY?: string;
+  RESEND_URL?: string;       // local tests only: where the emails go instead of Resend
+  NOTES_EVERY_SEC?: string;          // how often the seller Worker is asked for new messages (default 300)
   AGENT_GONE_SEC?: string;           // how long the agent may be silent, on duty, before one email (default 300)
   NOTIFY_TO: string;
   NOTIFY_FROM: string;

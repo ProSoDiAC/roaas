@@ -48,6 +48,8 @@ const INBOX_FIRST_MS = 4_000;
 const INBOX_POLL_MS = 10_000;
 const INBOX_WATCH_MS = 120_000;
 const INBOX_EMAILS_PER_HOUR = 20;
+// Sealed messages (D49): anyone may send one, and both devices share Resend's 100 emails a day with the approvals.
+const NOTE_EMAILS_PER_DAY = 10;
 // After a delivery, Crow's deal is followed until it closes (the adjudicators release the payment, or refund it):
 // every SETTLE_FAST_MS for SETTLE_FAST_FOR_MS, then every SETTLE_SLOW_MS until the deal's last deadline.
 const SETTLE_FIRST_MS = 15_000;
@@ -108,6 +110,12 @@ export class Lab extends DurableObject<Env> {
     // Files live here, not in R2: the Workers Free plan includes SQLite storage in Durable Objects.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS files (name TEXT, idx INTEGER, data BLOB, created_ms INTEGER,
       PRIMARY KEY (name, idx))`);
+    // The look for new messages needs a running alarm even if no job or agent ever sets one.
+    if (this.inboxConfigured()) {
+      ctx.blockConcurrencyWhile(async () => {
+        if (await ctx.storage.getAlarm() === null) await ctx.storage.setAlarm(Date.now() + 1000);
+      });
+    }
   }
 
   // ------------------------------------------------------------------ helpers
@@ -162,6 +170,10 @@ export class Lab extends DurableObject<Env> {
   async alarm() {
     if (this.kvGet('inbox_watch_until')) await this.readInbox().catch((e) => console.log(`inbox: ${e}`));
     await this.checkSettlements().catch((e) => console.log(`settlement: ${e}`));
+    if (this.inboxConfigured() && Date.now() >= Number(this.kvGet('notes_next_ms') ?? 0)) {
+      this.kvSet('notes_next_ms', String(Date.now() + Number(this.env.NOTES_EVERY_SEC || 300) * 1000));
+      await this.checkNotes().catch((e) => console.log(`notes: ${e}`));
+    }
     const now = Date.now();
     this.checkAgent(now);
     // Read only now: a quote may have set a later watch during the awaits above, and deleting that one would leave its
@@ -178,9 +190,38 @@ export class Lab extends DurableObject<Env> {
     }
     const settle = Number(this.sql.exec('SELECT MIN(settle_next_ms) AS t FROM jobs WHERE settled_ms IS NULL AND settle_next_ms IS NOT NULL').one().t ?? 0);
     const next = [watch > now ? now + INBOX_POLL_MS : 0, Number(this.kvGet('cleanup_ms') ?? 0), settle ? Math.max(settle, now + 1000) : 0,
-                  this.kvGet('agent_watch') === '1' ? Math.max(Number(this.kvGet('status_ms') ?? 0) + this.agentGoneMs(), now + 1000) : 0]
+                  this.kvGet('agent_watch') === '1' ? Math.max(Number(this.kvGet('status_ms') ?? 0) + this.agentGoneMs(), now + 1000) : 0,
+                  this.inboxConfigured() ? Math.max(Number(this.kvGet('notes_next_ms') ?? 0), now + 1000) : 0]
       .filter((t) => t > 0);
     if (next.length) await this.ctx.storage.setAlarm(Math.min(...next));
+  }
+  /** One email for the sealed messages that arrived since the last look (D49): who wrote and when, not the text. A
+   *  message whose email Resend refused is tried again at the next look; those above the day's limit go out together
+   *  the day after. */
+  private async checkNotes() {
+    const r = await this.seller('GET', '/notes');
+    if (r.status !== 200 || !Array.isArray(r.body.items)) { console.log(`notes: GET /notes ${r.status}`); return; }
+    const notes = (r.body.items as Json[]).filter((n) => /^0x[0-9a-f]{64}$/.test(String(n.noteId)));
+    const before = this.kvGet('notes_seen');
+    const seen = new Set<string>(JSON.parse(before ?? '[]'));
+    if (before === null) {                                  // the first look ever: what came days ago is no news
+      for (const n of notes) if (Date.parse(n.receivedAt) < Date.now() - DAY_MS) seen.add(n.noteId);
+    }
+    const fresh = notes.filter((n) => !seen.has(n.noteId));
+    if (fresh.length) {
+      const today = new Date().toISOString().slice(0, 10);
+      const [day, count] = (this.kvGet('note_emails') ?? ':0').split(':');
+      const sent = day === today ? Number(count) : 0;
+      if (sent >= NOTE_EMAILS_PER_DAY) console.log(`notes: ${fresh.length} not emailed yet (${sent} emails today)`);
+      else {
+        const m = I.notesEmail(fresh, this.env.ROBOT_ID, this.env.PUBLIC_BASE || this.kvGet('origin'), this.env.TIMEZONE || 'Europe/Rome');
+        const out = await this.notify(m.subject, m.text);
+        if (out.sent || !this.env.RESEND_API_KEY || !this.env.NOTIFY_TO) for (const n of fresh) seen.add(n.noteId);
+        // Without an answer from Resend the email may have gone out: it counts, so repeats stay within the limit too.
+        if (out.sent || out.status === undefined) this.kvSet('note_emails', `${today}:${sent + 1}`);
+      }
+    }
+    this.kvSet('notes_seen', JSON.stringify(notes.map((n) => n.noteId).filter((id) => seen.has(id))));
   }
   private agentGoneMs(): number { return Number(this.env.AGENT_GONE_SEC || 300) * 1000; }
   /** One email when the agent has said nothing for AGENT_GONE_SEC while the operator is on duty (bug hunt 2026-12-09,
@@ -263,7 +304,7 @@ export class Lab extends DurableObject<Env> {
       if (this.env.LOG_NOTIFY_BODY === '1') console.log(`notify body: ${text}`);   // local tests only: holds links
       return Promise.resolve({ sent: false, answer: `${!key ? 'RESEND_API_KEY' : 'NOTIFY_TO'} is not set` });
     }
-    const sent = fetch('https://api.resend.com/emails', {
+    const sent = fetch(this.env.RESEND_URL || 'https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ from, to: [to], subject: `[ROaaS] ${subject}`, text }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -352,6 +393,7 @@ export class Lab extends DurableObject<Env> {
   private async route(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const p = url.pathname;
+    if (url.protocol === 'https:' && this.kvGet('origin') === null) this.kvSet('origin', url.origin);   // for links in emails
     if (p === '/status') return json(this.status());
     if (p === '/validate') return this.validate(req);
     if (p === '/crow/quote') return this.quote(req, url.origin);

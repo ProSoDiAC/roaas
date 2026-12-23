@@ -212,11 +212,13 @@ token in the `ROAAS_LAB_TOKEN` environment variable.
 | GET | `/` | Anyone | None | Static site (`cloud/public`) |
 
 - **Storage:** the Durable Object's SQLite holds quotes, jobs, events, status, and files in 1 MB chunks. A
-  daily alarm deletes files after `RETENTION_DAYS` (30). No R2.
+  daily alarm deletes files after `RETENTION_DAYS` (30). The same alarm asks the seller Worker for new notes every 5
+  minutes (D49). No R2.
 - **Free plan:** SQLite Durable Objects; idle hibernating objects are not billed; request bodies up to
   100 MB; 50 subrequests per invocation (we make at most 3, to the operators).
 - **Email:** Resend, if the secrets `RESEND_API_KEY` and `NOTIFY_TO` are set (a job is funded, runs, is delivered,
-  is declined or fails; the agent is silent for 5 minutes while on duty); otherwise a log line.
+  is declined or fails; the agent is silent for 5 minutes while on duty; a sealed note arrives, D49); otherwise a log
+  line.
 
 ### 3.5 Crow configuration (`crow/`)
 

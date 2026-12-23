@@ -58,7 +58,7 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 - **Sealed notes (D46):** a buyer or Crow may write to a seller's address; each seller Worker opens them itself
   (only it holds the selling key) and shows them on its `/inbox` page, with a reply box (`GET /notes`, `POST /notes`
   under the approval credential; `docs/OPERATOR.md`). Never run Crow's `examples/note.ts` with a seller's key: nobody
-  has a copy, by design (D33). No email announces a note yet.
+  has a copy, by design (D33). An email announces each new note, without its text (D49).
 - **One proposal at a time.** When our quote fails (the agent off, the arm busy with another run: `ready` is false,
   503 with `Retry-After: 900`), Crow's seller Worker asks again at most 5 times while the request lasts, then drops it
   and tells the buyer nothing; an order outside the limits is declined with the reason (T-672, T-666, since D46 in

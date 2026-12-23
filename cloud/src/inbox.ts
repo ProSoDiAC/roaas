@@ -132,17 +132,41 @@ const STEP: Record<string, string> = {
   refunded: 'Crow refunded the buyer',
 };
 
-/** The last email of a job: Crow has closed its deal. */
-export function settledEmail(j: Json, events: Json[], req: Json | null, final: string, dealUrl: string, tz: string): { subject: string; text: string } {
-  let fmt: (ms: unknown) => string;
+/** Times in the operator's zone, or in UTC when that zone is unknown. */
+function clock(tz: string): { fmt: (ms: unknown) => string; zone: string } {
+  const at = (ms: unknown, show: (d: Date) => string) => (Number.isFinite(Number(ms)) ? show(new Date(Number(ms))) : 'unknown');
   try {
     const f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
                                                  hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    fmt = (ms) => f.format(new Date(Number(ms)));
+    return { fmt: (ms) => at(ms, (d) => f.format(d)), zone: tz };
   } catch {
-    tz = 'UTC';
-    fmt = (ms) => new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 19);
+    return { fmt: (ms) => at(ms, (d) => d.toISOString().replace('T', ' ').slice(0, 19)), zone: 'UTC' };
   }
+}
+
+/** New sealed messages for the seller (D49). Their text stays out: it is sealed so that only the seller opens it. */
+export function notesEmail(notes: Json[], robot: string, base: string | null, tz: string): { subject: string; text: string } {
+  const { fmt, zone } = clock(tz);
+  const from = (n: Json) => (/^0x[0-9a-fA-F]{40}$/.test(String(n.from)) ? String(n.from) : 'an unknown address');
+  const one = notes.length === 1;
+  return {
+    subject: one ? `new message from ${from(notes[0]!).slice(0, 10)}…` : `${notes.length} new messages`,
+    text: [
+      `${one ? 'A private message' : `${notes.length} private messages`} arrived on Crow for the seller of ${robot}.`, '',
+      ...notes.slice(0, 20).flatMap((n) => [`From:     ${from(n)}`, `Received: ${fmt(Date.parse(n.receivedAt))} (${zone})`,
+                                            `Deleted:  ${fmt(Date.parse(n.expiresAt))}`, '']),
+      ...(notes.length > 20 ? [`and ${notes.length - 20} more.`, ''] : []),
+      'Read and answer on the inbox page, with the approval credential:',
+      base ? `${base}/inbox` : 'the job API\'s address, /inbox', '',
+      'The text is not in this email: the message is sealed, and only the page shows it. A message moves no money and starts',
+      'nothing. Whoever wrote it is known only by that address.',
+    ].join('\n'),
+  };
+}
+
+/** The last email of a job: Crow has closed its deal. */
+export function settledEmail(j: Json, events: Json[], req: Json | null, final: string, dealUrl: string, tz: string): { subject: string; text: string } {
+  const { fmt, zone } = clock(tz);
   const price = j.deal_price ? P.tokens(String(j.deal_price)) : (req?.price ? P.tokens(String(req.price)) : '?');
   const scope = JSON.parse(j.scope);
   const lines: string[] = [];
@@ -176,7 +200,7 @@ export function settledEmail(j: Json, events: Json[], req: Json | null, final: s
     `Job:         ${j.id}`,
     `Commitment:  ${j.commitment_id}`,
     '',
-    `What happened (${tz}):`,
+    `What happened (${zone}):`,
     ...lines,
     '',
     `The deal on Crow: ${dealUrl}`,

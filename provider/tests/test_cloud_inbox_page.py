@@ -38,8 +38,8 @@ def a_request(n, proposed="199000000", hours=4):
             "receivedAt": soon(-60), "expiresAt": soon(hours * 3600)}
 
 
-def a_note(note_id, text, days=3):
-    return {"noteId": note_id, "from": SENDER, "receivedAt": soon(-86400), "expiresAt": soon(days * 86400), "text": text,
+def a_note(note_id, text, days=3, age_h=24):
+    return {"noteId": note_id, "from": SENDER, "receivedAt": soon(-3600 * age_h), "expiresAt": soon(days * 86400), "text": text,
             "replyKey": "k" * 43}
 
 
@@ -96,10 +96,10 @@ class Seller:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
 
-def start_worker(seller, folder, robot="dobot_cr3a"):
+def start_worker(seller, folder, robot="dobot_cr3a", **extra):
     port = free_port()
     log = folder / "wrangler.log"
-    variables = {"INBOX_APPROVER": CREDENTIAL, "SELLER_URL": seller.url, "LAB_TOKEN": "t" * 40, "ADAPTER_KEY": "a" * 40, "ROBOT_ID": robot}
+    variables = {"INBOX_APPROVER": CREDENTIAL, "SELLER_URL": seller.url, "LAB_TOKEN": "t" * 40, "ADAPTER_KEY": "a" * 40, "ROBOT_ID": robot, **extra}
     proc = subprocess.Popen(
         ["npx", "--no-install", "wrangler", "dev", "--port", str(port), "--ip", "127.0.0.1", "--inspector-port", str(free_port()),
          "--persist-to", str(folder / "state"), *[x for k, v in variables.items() for x in ("--var", f"{k}:{v}")]],

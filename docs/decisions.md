@@ -1066,6 +1066,19 @@ time: make it nicer.
   51370286553 and 51370293239): a note from the drone's staging seller read and answered on the CR3A's page, the
   answer read on the drone's; a proposal approved from the page, whose job arrived approved and ran without `ENABLE`:
   Released on Sepolia (`0x0c349664…287b`, 199 tUSDC, 145 s).
-- **Not yet:** no email announces a message.
+- **Not yet:** no email announces a message (done: D49).
+
+**D49. An email announces each new sealed note (2026-12-23).** The user's request, after a note waited unseen until
+the page was opened.
+
+- **How:** every 5 minutes the Durable Object's alarm reads the seller Worker's `GET /notes` with the approval
+  credential, and emails the operator (`NOTIFY_TO`) about the notes it has not told yet. The alarm starts by itself at
+  the first request after a deploy, with no agent connected. No Cron Trigger: the free plan allows only a few.
+- **What the email says:** the sender's address, when the note arrived, when Crow deletes it, and the link to `/inbox`.
+  Not the text: the note is sealed so that only the seller opens it, and an email is not.
+- **Anyone may write to a seller**, and Resend's free quota (100 emails a day) also carries the approvals: one email per
+  look, whatever the number of notes, and at most 10 a day per device. What exceeds them is told together the next day.
+- **Told once:** a note counts as told when Resend has taken its email; a refused one is tried again at the next look.
+  At the first look ever, notes older than a day are left out.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.
