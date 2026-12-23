@@ -1062,6 +1062,10 @@ time: make it nicer.
   Content-Security-Policy allows no inline script.
 - **Copies of replies** are in the Durable Object until their note is removed or Crow deletes it (7 days at most).
 - **Emails** also name the drone's height and duration in an order's summary.
+- **Verified:** 5 tests of the routes; the page used in Chromium (wide and phone) and in Safari's engine. Staging (runs
+  51370286553 and 51370293239): a note from the drone's staging seller read and answered on the CR3A's page, the
+  answer read on the drone's; a proposal approved from the page, whose job arrived approved and ran without `ENABLE`:
+  Released on Sepolia (`0x0c349664…287b`, 199 tUSDC, 145 s).
 - **Not yet:** no email announces a message.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.
