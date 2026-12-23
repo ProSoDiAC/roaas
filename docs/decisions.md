@@ -1080,5 +1080,9 @@ the page was opened.
   look, whatever the number of notes, and at most 10 a day per device. What exceeds them is told together the next day.
 - **Told once:** a note counts as told when Resend has taken its email; a refused one is tried again at the next look.
   At the first look ever, notes older than a day are left out.
+- **Verified:** 3 tests with stand-ins for the seller Worker and Resend. Staging (runs 51377485781 and 51377492305): a
+  note between the two staging sellers announced at the first look, a second one at the look 5 minutes later, each once.
+  The first try on staging sent nothing: the daily clean-up had already set the alarm for the next day, and the looks
+  waited for it. Fixed, with a test that fails on that code.
 
 Open questions for Crow are tracked in `questions-for-crow.md`.
