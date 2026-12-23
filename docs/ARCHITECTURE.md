@@ -208,6 +208,7 @@ token in the `ROAAS_LAB_TOKEN` environment variable.
 | GET, POST | `/p/{token}` | The operator | The one-time token in the email | Shows a price proposal; its buttons accept or refuse it |
 | GET | `/api/lab/proposals` | Operator | Bearer lab token | The last 50 price proposals |
 | POST | `/api/lab/proposals/{id}/accept`, `…/refuse` | Operator | Bearer lab token | Decides a price proposal |
+| GET, POST | `/api/inbox`, `…/requests/{id}/approve`, `…/decline`, `…/notes/{id}/reply`, `…/dismiss` | The operator's page `/inbox` | Bearer `INBOX_APPROVER` | The seller Worker's requests and sealed notes (D48) |
 | GET | `/` | Anyone | None | Static site (`cloud/public`) |
 
 - **Storage:** the Durable Object's SQLite holds quotes, jobs, events, status, and files in 1 MB chunks. A

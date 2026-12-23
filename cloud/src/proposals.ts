@@ -68,6 +68,8 @@ export function orderSummary(scope: Json, estimate: Json | undefined): string {
   if (Array.isArray(params.waypoints)) parts.push(`${params.waypoints.length} waypoints`);
   if (params.repetitions !== undefined) parts.push(`${Number(params.repetitions)} repetitions`);
   if (params.speed_factor !== undefined) parts.push(`speed ${Number(params.speed_factor)}%`);
+  if (params.height_cm !== undefined) parts.push(`${Number(params.height_cm)} cm above the field`);
+  if (params.duration_s !== undefined) parts.push(`${Number(params.duration_s)} s`);
   if (estimate?.motion_upper_s !== undefined) parts.push(`motion at most ${Number(estimate.motion_upper_s).toFixed(1)} s`);
   return parts.join(', ');
 }

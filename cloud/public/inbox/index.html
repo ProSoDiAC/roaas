@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox · ROaaS</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/inbox.css">
+<script src="/assets/site.js" defer></script>
+<script src="/assets/inbox.js" defer></script>
+</head>
+<body>
+<p class="strip">For the lab's operator · Sepolia testnet, prices in tUSDC</p>
+
+<header class="wrap inbox-wrap site-header">
+  <a class="brand" href="/">
+    <svg class="brand-mark" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect x="1" y="1" width="28" height="28" rx="8"></rect><path d="M8 21 L12.5 12.5 L18 15.5 L21 8"></path></svg>
+    <span class="brand-name">ROaaS</span>
+  </a>
+  <button class="btn btn-quiet" id="sign-out" type="button" hidden>Sign out</button>
+</header>
+
+<main class="wrap inbox-wrap inbox">
+  <div class="inbox-title">
+    <h1>Inbox</h1>
+    <p class="meta"><span id="robot-name" class="lab-name"></span><span class="status-pill" data-status data-state="unknown">Checking status…</span></p>
+  </div>
+
+  <section id="sign-in" class="card card-plain sign-in" aria-labelledby="sign-in-title" hidden>
+    <h2 id="sign-in-title">Sign in</h2>
+    <p>Buyers' requests and private messages to this robot's seller. The password is the seller's approval credential; this tab forgets it when you close it.</p>
+    <form id="sign-in-form">
+      <input class="visually-hidden" type="text" name="username" value="operator" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+      <label for="credential">Approval credential</label>
+      <div class="field-row">
+        <input id="credential" name="credential" type="password" autocomplete="current-password" required spellcheck="false" enterkeyhint="go" aria-describedby="sign-in-error">
+        <button class="btn btn-quiet" id="reveal" type="button" aria-pressed="false" aria-controls="credential">Show</button>
+      </div>
+      <p id="sign-in-error" class="error" role="alert"></p>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+    </form>
+  </section>
+
+  <div id="content" hidden>
+    <p id="problem" class="notice" role="alert"></p>
+
+    <section aria-labelledby="requests-title">
+      <div class="section-head"><h2 id="requests-title">Requests</h2><span id="requests-count" class="count" hidden></span></div>
+      <p class="hint">Buyers asking for a run. Approving sends the buyer an offer; the robot runs only after they pay.</p>
+      <div id="requests" class="stack"></div>
+      <p id="requests-empty" class="empty" hidden>No request is waiting. A new one also reaches you by email.</p>
+      <details id="earlier" hidden><summary>Earlier requests</summary><ul id="earlier-list"></ul></details>
+    </section>
+
+    <section aria-labelledby="messages-title">
+      <div class="section-head"><h2 id="messages-title">Messages</h2><span id="messages-count" class="count" hidden></span></div>
+      <p class="hint">Private messages, sealed so that only this seller can open them. They move no money and start nothing. Crow deletes them after 7 days at most: keep a copy of what matters.</p>
+      <div id="messages" class="stack"></div>
+      <p id="messages-empty" class="empty" hidden>No messages. No email announces a new one yet, so look here from time to time.</p>
+    </section>
+
+    <p class="updated"><span id="updated"></span> <button class="link-button" id="refresh" type="button">Refresh</button></p>
+  </div>
+  <p id="said" class="visually-hidden" role="status"></p>
+</main>
+
+<template id="request-template">
+  <article class="card card-plain request">
+    <header><h3 data-summary></h3><p class="deadline" data-deadline></p></header>
+    <dl class="specs">
+      <div><dt>Buyer</dt><dd><code data-buyer></code></dd></div>
+      <div><dt>Proposes</dt><dd class="num" data-proposed></dd></div>
+      <div><dt>Our price</dt><dd class="num" data-catalogue></dd></div>
+    </dl>
+    <details><summary>The whole order</summary><pre data-order></pre></details>
+    <form data-approve novalidate>
+      <label>Price of the offer, tUSDC <input data-price class="num" type="text" inputmode="decimal" autocomplete="off" required></label>
+      <button class="btn btn-primary" type="submit" data-approve-label>Approve</button>
+    </form>
+    <form data-decline>
+      <label>Reason for the buyer (optional) <input data-reason type="text" maxlength="200" autocomplete="off"></label>
+      <button class="btn btn-quiet" type="submit">Decline</button>
+    </form>
+    <p class="error" role="alert" data-error></p>
+  </article>
+</template>
+
+<template id="message-template">
+  <article class="card card-plain message">
+    <header><p>From <code data-from></code></p><p class="deadline"><time data-received></time> · <span data-deadline></span></p></header>
+    <div class="letter" data-text></div>
+    <div class="replies" data-replies></div>
+    <form data-reply>
+      <label data-reply-label>Your reply</label>
+      <textarea data-reply-text rows="4" required placeholder="Only the sender can read it."></textarea>
+      <p class="error" role="alert" data-error></p>
+      <div class="actions"><button class="btn btn-primary" type="submit">Send reply</button><button class="btn btn-quiet" type="button" data-remove>Remove message</button></div>
+    </form>
+  </article>
+</template>
+
+<dialog id="confirm-remove" aria-labelledby="confirm-remove-title">
+  <h1 id="confirm-remove-title">Remove this message?</h1>
+  <p>It leaves the inbox for good, with the copy of your replies. The sender is not told.</p>
+  <form method="dialog">
+    <button class="btn btn-quiet" value="keep" autofocus>Keep it</button>
+    <button class="btn btn-danger" value="remove">Remove</button>
+  </form>
+</dialog>
+
+<footer class="site-footer">
+  <div class="wrap inbox-wrap">
+    <p>Messages and escrow by <a href="https://crow.direct">Crow</a> · testnet only</p>
+    <p><a href="https://github.com/matteopiccadaci/roaas/blob/main/docs/OPERATOR.md">Operator guide</a></p>
+  </div>
+</footer>
+</body>
+</html>

@@ -3,6 +3,8 @@
 //                 GET /api/proposals/<orderSha256> (a price proposal's state, D30)
 //   operator      GET|POST /p/<token> (the one-time link in a proposal's email), /r/<token> (a request from Crow's
 //                 inbox, D35), /j/<token> (a funded job: approve, decline, pause the lab; D35)
+//   operator      the page /inbox (public/inbox/): GET /api/inbox, POST /api/inbox/requests/<id>/approve|decline,
+//                 POST /api/inbox/notes/<id>/reply|dismiss (Authorization: Bearer <INBOX_APPROVER>; D48)
 //   Crow adapter  POST /api/crow/quote, POST /api/crow/jobs, GET /api/crow/jobs/<id>/result   (header X-ROaaS-Key)
 //   lab agent     GET /api/lab/ws (WebSocket), PUT /api/lab/jobs/<id>/telemetry|episode, GET /api/lab/jobs
 //                 (Authorization: Bearer <LAB_TOKEN>)
@@ -58,6 +60,13 @@ export default {
     }
 
     if (/^\/t\/job-[0-9a-f]{24}\.enc$/.test(p) && req.method === 'GET') return forward('/file' + p);
+
+    if (p === '/api/inbox' || p.startsWith('/api/inbox/')) {
+      // The operator's page (D48): the same credential as the seller Worker's own /inbox page.
+      const auth = req.headers.get('authorization') ?? '';
+      if (!sameSecret(auth.startsWith('Bearer ') ? auth.slice(7) : null, env.INBOX_APPROVER)) return deny(401, 'unauthorized');
+      return forward(p.slice(4));
+    }
 
     if (p.startsWith('/api/crow/')) {
       if (!sameSecret(req.headers.get('x-roaas-key'), env.ADAPTER_KEY)) return deny(401, 'unauthorized');

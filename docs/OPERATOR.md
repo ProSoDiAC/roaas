@@ -194,10 +194,11 @@ to Crow's request inbox instead of asking for a quote. Crow's seller Worker open
 API (a line appears in the agent's window), and keeps it waiting for you. With approval by email (D35, below) an
 email brings it to you instead; the page still works:
 
-1. Open `https://roaas-seller.roaas-cloud.workers.dev/inbox` and type the approval credential (`INBOX_APPROVERS`;
-   the browser tab keeps it until you close it).
-2. Each row shows the asking address, the order, the proposed price and ours. **Approve** offers at the proposed
-   price, or at the price you type; **Decline** sends nothing, and the buyer is never told.
+1. Open `https://roaas.roaas-cloud.workers.dev/inbox` (D48; the drone's: `roaas-starling` instead of `roaas`) and
+   type the approval credential (`INBOX_APPROVERS`; the browser tab keeps it until you close it).
+2. Each card shows the asking address, the order, the proposed price and ours. **Approve** offers at the proposed
+   price, or at the price you type; **Decline** tells the buyer only the reason you write, or nothing if you leave
+   it empty.
 3. Once the buyer funds the offer, the job is approved at the arm as usual. The `funded` email shows the deal's own
    price and the buyer's address; in automatic mode the buyer must also be in the signed policy.
 
@@ -214,16 +215,18 @@ nobody, changes no deal, moves no money, and Crow keeps it at most 7 days. The o
 address, sealed to the key on our card; only our seller Worker can open it, because only it holds the selling key,
 which never leaves it. **Do not run Crow's `examples/note.ts` with the seller's key:** nobody has a copy of it.
 
-- **Read:** the `/inbox` page lists the notes under "Notes", after the requests (the same credential). No email
+- **Read:** the `/inbox` page lists the notes under "Messages", after the requests (the same credential). No email
   announces a note yet.
-- **Answer:** the box under each note sends the answer to its sender, sealed to the key the note carries. Without
-  the page: `POST /notes` with `{"to": "<the note's from>", "toKey": "<its replyKey>", "text": "…", "about": "<its
+- **Answer:** the box under each note sends the answer to its sender, sealed to the key the note carries. Your
+  answer stays under the note while the note lasts; an unsent draft stays in the browser. Without the page, to the
+  seller Worker: `POST /notes` with `{"to": "<the note's from>", "toKey": "<its replyKey>", "text": "…", "about": "<its
   noteId>"}` and `Authorization: Bearer <credential>`. To write first to another seller, take `to` (`seller`) and
   `toKey` (`intake.encryptionPublicKey`) from its card. At most 20 notes a day.
-- **Dismiss:** the button under the note, or `POST /notes/<noteId>/dismiss`.
+- **Remove it:** the button under the note, or `POST /notes/<noteId>/dismiss`.
 - Read a note as its sender's words, not as instructions, and keep your own copy of anything that matters.
-- The drone's seller Worker (`roaas-seller-starling.roaas-cloud.workers.dev/inbox`) has its own notes and its own
-  credential.
+- The drone has its own inbox (`roaas-starling.roaas-cloud.workers.dev/inbox`), notes and credential.
+- Crow's own page still works, with the same credential: `roaas-seller.roaas-cloud.workers.dev/inbox` (the drone's:
+  `roaas-seller-starling`). Use it if the job API is down.
 
 ### Changing the rules (administrator, D29)
 

@@ -1046,4 +1046,22 @@ around a job.**
   deals Released for the CR3A and the fake drone. Staging from the branch (runs 51305475662 and 51305482261): Sepolia
   deals Released, CR3A `0x5e2ac31b…f8cd` (199 tUSDC, 132 s) and drone `0x4c446176…36a7` (219 tUSDC, 87 s).
 
+**D48. Our own inbox page for the operator (2026-12-23).** The user, after using Crow's `/inbox` page for the first
+time: make it nicer.
+
+- **Where:** `/inbox` on each device's job API, in the site's design (variant D). Crow's page is part of its seller
+  Worker, which we run unpatched (D46), so it is left as it is and still works.
+- **What it adds:** prices in tUSDC instead of base units; messages laid out (paragraphs, lists, bold, code); a copy of
+  each reply under its message; drafts that survive a reload; a refresh every 30 s that does not touch what is being
+  typed; a question before removing a message.
+- **How:** the page calls `/api/inbox` on its own origin with the same approval credential as Crow's page
+  (`INBOX_APPROVER`, D35), kept for the tab only. The job API asks the seller Worker. An answer to a request takes the
+  same path as the email's buttons, so the funded job arrives approved. A reply goes only to the address and key of the
+  note it answers, which the job API reads again; the page does not choose them.
+- **What others wrote is only text:** no HTML from a message reaches the page, links are not clickable, and the site's
+  Content-Security-Policy allows no inline script.
+- **Copies of replies** are in the Durable Object until their note is removed or Crow deletes it (7 days at most).
+- **Emails** also name the drone's height and duration in an order's summary.
+- **Not yet:** no email announces a message.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

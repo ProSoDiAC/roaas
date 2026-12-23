@@ -1,0 +1,80 @@
+/* The operator's inbox (/inbox, D48), on top of site.css: the same colours, type and cards. No inline styles. */
+
+.inbox-wrap { max-width: 860px; }
+.inbox { padding-bottom: 72px; }
+.inbox-title { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; justify-content: space-between; padding-block: 28px 36px; }
+.inbox-title h1 { margin: 0; font: 800 clamp(2.75rem, 2rem + 3vw, 4.25rem)/0.95 var(--display); letter-spacing: -0.035em; }
+.inbox-title .meta { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+[hidden] { display: none !important; }   /* over any display rule, here and in site.css */
+.inbox code { font: 400 0.875em/1.5 var(--mono); overflow-wrap: anywhere; }
+.inbox details > summary { cursor: pointer; font-weight: 600; font-size: 0.9375rem; color: var(--teal); }
+
+.btn { border: 0; font-family: inherit; cursor: pointer; }
+.btn:disabled { background: var(--well); color: var(--muted); cursor: default; }
+.btn-quiet { background: transparent; color: var(--ink); min-height: 44px; padding: 10px 20px; box-shadow: inset 0 0 0 1px oklch(60% 0.012 230); font-size: 0.9375rem; }
+.btn-quiet:hover { background: var(--well); }
+.btn-danger { background: oklch(46% 0.15 25); color: var(--surface); }
+.btn-danger:hover { background: oklch(38% 0.13 25); }
+.link-button { padding: 0; border: 0; background: none; color: var(--teal); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+
+/* Text fields: 3:1 edges, and a text box that grows with its text where the browser can (else it scrolls). */
+.inbox label { display: block; font-weight: 600; font-size: 0.9375rem; }
+.inbox input:not(.visually-hidden), .inbox textarea { width: 100%; padding: 12px 14px; border: 1px solid oklch(60% 0.012 230); border-radius: 14px; background: var(--ground); color: var(--ink); font: 400 1rem/1.5 var(--text); }
+.inbox label > input { margin-top: 6px; }
+.inbox textarea { display: block; min-block-size: 7lh; max-block-size: 28lh; field-sizing: content; resize: vertical; }
+.error { margin: 0; color: oklch(46% 0.15 25); font-size: 0.9375rem; font-weight: 600; }
+.error:empty, .notice:empty { display: none; }
+.notice { margin: 0 0 24px; padding: 14px 18px; border-radius: 16px; background: oklch(94% 0.035 70); }
+
+.sign-in { max-width: 520px; }
+.sign-in > p { color: var(--body); }
+.sign-in form { display: grid; gap: 12px; justify-items: start; }
+.field-row { display: flex; gap: 10px; width: 100%; }
+
+#content { display: grid; gap: 56px; }
+.section-head { display: flex; gap: 12px; align-items: center; }
+.section-head h2 { margin: 0; font: 800 1.875rem/1.1 var(--display); letter-spacing: -0.02em; }
+.count { min-width: 30px; padding: 4px 10px; border-radius: 999px; background: var(--teal); color: var(--surface); font: 600 0.875rem/1.4 var(--text); text-align: center; font-variant-numeric: tabular-nums; }
+.hint { margin: 8px 0 20px; max-width: 38rem; color: var(--muted); font-size: 0.9375rem; }
+.empty { margin: 0; padding: 26px; border: 1px dashed oklch(78% 0.012 165); border-radius: var(--radius); color: var(--muted); text-align: center; }
+.stack { display: grid; gap: 20px; }
+.updated { margin: 0; color: var(--muted); font-size: 0.875rem; }
+#earlier { margin-top: 20px; }
+#earlier-list { margin: 12px 0 0; padding: 0; list-style: none; font-size: 0.9375rem; }
+#earlier-list li { padding-block: 10px; border-top: 1px solid var(--line); color: var(--body); }
+
+.request, .message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.request > header, .message > header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; justify-content: space-between; }
+.request h3 { margin: 0; font: 800 1.375rem/1.2 var(--display); letter-spacing: -0.01em; }
+.message > header { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.message > header p { margin: 0; font-size: 0.9375rem; }
+.deadline { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.deadline [data-soon], .deadline[data-soon] { color: oklch(46% 0.13 50); font-weight: 600; }
+.request pre, .letter pre { margin: 10px 0 0; padding: 14px 16px; border-radius: 14px; background: var(--well); font: 400 0.8125rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.request form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.request form label { flex: 1 1 240px; }
+
+/* A message, set to be read: its light Markdown becomes paragraphs, lists and code. */
+.letter { max-width: 40rem; color: var(--body); line-height: 1.65; overflow-wrap: anywhere; }
+.letter > :first-child { margin-top: 0; }
+.letter > :last-child { margin-bottom: 0; }
+.letter p { white-space: pre-line; text-wrap: wrap; }
+.letter strong, .letter h3 { color: var(--ink); }
+.letter h3 { margin: 28px 0 8px; font: 700 1.125rem/1.3 var(--display); }
+.letter ul, .letter ol { padding-left: 22px; }
+.letter li { margin-block: 6px; }
+.letter code { padding: 1px 6px; border-radius: 6px; background: var(--well); }
+.letter pre { margin-block: 14px; }
+
+.replies { display: grid; gap: 12px; }
+.replies:empty { display: none; }
+.sent { margin: 0; padding: 18px 20px; border-radius: 18px; background: var(--tint); }
+.sent > p { margin: 0 0 8px; color: var(--teal-deep); font-weight: 600; font-size: 0.875rem; }
+.message form { display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+
+dialog { max-width: 420px; padding: 28px; border: 0; border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: 0 40px 80px -30px oklch(20.5% 0.012 230 / 0.6); }
+dialog h1 { margin: 0; font: 800 1.5rem/1.15 var(--display); letter-spacing: -0.02em; }
+dialog p { color: var(--body); }
+dialog form { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: oklch(20.5% 0.012 230 / 0.45); overflow: hidden; overscroll-behavior: contain; }

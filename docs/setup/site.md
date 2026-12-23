@@ -5,6 +5,7 @@ The Worker serves a small static site from `cloud/public/` (Workers static asset
 | Path | Page |
 | --- | --- |
 | `/` | Catalog: one card per robot, how a run works, how to get access |
+| `/inbox/` | The operator's inbox (D48): buyers' requests and sealed messages, behind the seller's approval credential; not linked from the other pages, `noindex` |
 | `/robots/dobot_cr3a/` | The CR3A: live status, price calculator, joint limits, its last verified run, an order check |
 
 - **Live data.** `assets/site.js` reads `/api/status` (status, queue; refreshed every 30 s while the tab is visible)

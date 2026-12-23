@@ -378,6 +378,7 @@ export class Lab extends DurableObject<Env> {
     if (pr) return this.proposalLink(pr[1]!, req);
     pr = p.match(/^\/(request|job)-link\/([A-Za-z0-9_-]{43})$/);
     if (pr) return pr[1] === 'request' ? this.requestLink(pr[2]!, req) : this.jobLink(pr[2]!, req);
+    if (p === '/inbox' || p.startsWith('/inbox/')) return this.inboxPage(p, req);
     if (p === '/lab/inbox' && req.method === 'GET') return json(this.sql.exec('SELECT * FROM inbox ORDER BY received_ms DESC LIMIT 50').toArray().map((r) => this.inboxView(r)));
     pr = p.match(/^\/lab\/inbox\/(0x[0-9a-f]{64})\/(approve|decline)$/);
     if (pr && req.method === 'POST') { const d = await this.decideRequest(pr[1]!, pr[2] as 'approve' | 'decline', 'roaas ops'); return json(d.error ? { error: d.error } : this.inboxView(d.row!), d.status); }
@@ -578,7 +579,7 @@ export class Lab extends DurableObject<Env> {
   }
 
   /** Approve (the seller Worker offers at the proposed price) or decline a request from Crow's inbox. */
-  private async decideRequest(id: string, decision: 'approve' | 'decline', via: string): Promise<{ status: number; error?: string; row?: Json }> {
+  private async decideRequest(id: string, decision: 'approve' | 'decline', via: string, extra: Json = {}): Promise<{ status: number; error?: string; row?: Json }> {
     const row = this.sql.exec('SELECT * FROM inbox WHERE id = ?', id).toArray()[0] as Json | undefined;
     if (!row) return { status: 404, error: 'unknown request (`roaas ops inbox` lists them)' };
     if (this.staleDeciding(row)) row.state = 'pending';
@@ -588,7 +589,7 @@ export class Lab extends DurableObject<Env> {
       return { status: 409, error: 'the request has expired' };
     }
     this.sql.exec("UPDATE inbox SET state = 'deciding', decided_ms = ? WHERE id = ?", Date.now(), id);   // a second click sees it
-    const r = await this.seller('POST', `/requests/${id}/${decision}`, { by: `ROaaS operator (${via})` });
+    const r = await this.seller('POST', `/requests/${id}/${decision}`, { by: `ROaaS operator (${via})`, ...extra });
     const now = Date.now();
     const detail = String(r.body.detail ?? r.body.type ?? '').slice(0, 300);
     if (r.status === 200 && decision === 'approve' && /^0x[0-9a-f]{64}$/.test(String(r.body.commitmentId ?? ''))) {
@@ -605,6 +606,64 @@ export class Lab extends DurableObject<Env> {
     }
     console.log(`inbox: request ${id} ${decision}d (${via})`);
     return { status: 200, row: this.sql.exec('SELECT * FROM inbox WHERE id = ?', id).one() as Json };
+  }
+
+  /** The operator's page (public/inbox/, D48): what Crow's seller Worker shows on its own /inbox page, with the same
+   *  credential, checked by the router. An answer to a request goes through decideRequest, as from the email. A copy of
+   *  each reply is kept here while its note lasts: the seller Worker keeps none. */
+  private async inboxPage(p: string, req: Request): Promise<Response> {
+    if (!this.inboxConfigured()) return json({ error: 'this Worker has no seller Worker to read (SELLER_URL, INBOX_APPROVER)' }, 503);
+    const refused = (r: { status: number; body: Json }) =>
+      json({ error: `Crow's seller Worker ${r.status ? `answered ${r.status}` : 'did not answer'}: ${String(r.body.detail ?? r.body.type ?? 'no reason given').slice(0, 300)}` },
+           r.status >= 400 && r.status < 500 && r.status !== 401 ? r.status : 502);
+    // Read after every await: another tab may have replied meanwhile.
+    const kept = (): Record<string, { at: string; text: string }[]> => JSON.parse(this.kvGet('replies') ?? '{}');
+
+    if (p === '/inbox' && req.method === 'GET') {
+      const [requests, notes] = await Promise.all([this.seller('GET', '/requests'), this.seller('GET', '/notes')]);
+      for (const r of [requests, notes]) if (r.status !== 200 || !Array.isArray(r.body.items)) return refused(r);
+      const replies = kept();
+      const gone = Object.keys(replies).filter((id) => !notes.body.items.some((n: Json) => n.noteId === id));
+      if (gone.length) {                                    // Crow deleted the note, or the operator removed it
+        for (const id of gone) delete replies[id];
+        this.kvSet('replies', JSON.stringify(replies));
+      }
+      return json({
+        robot: this.env.ROBOT_ID,
+        requests: requests.body.items.map((r: Json) => ({ ...r, summary: P.orderSummary(r.scope ?? {}, undefined) })),
+        notes: notes.body.items.map((n: Json) => ({ ...n, replies: replies[n.noteId] ?? [] })),
+      });
+    }
+    const m = p.match(/^\/inbox\/(requests|notes)\/(0x[0-9a-f]{64})\/(approve|decline|reply|dismiss)$/);
+    if (!m || (m[1] === 'requests') !== (m[3] === 'approve' || m[3] === 'decline')) return json({ error: 'not found' }, 404);
+    if (req.method !== 'POST') return json({ error: 'use POST' }, 405);
+    const [, , id, action] = m as unknown as [string, string, string, string];
+    const body = (await req.json().catch(() => ({}))) as Json;
+
+    if (action === 'approve' || action === 'decline') {
+      if (body.price !== undefined && !/^[1-9][0-9]{0,30}$/.test(String(body.price))) return json({ error: 'price: base units, a whole number above 0' }, 400);
+      const reason = String(body.reason ?? '').trim().slice(0, 200);
+      if (!this.sql.exec('SELECT 1 FROM inbox WHERE id = ?', id).toArray().length) await this.readInbox();   // not seen yet
+      const d = await this.decideRequest(id, action, 'on the inbox page',
+                                         action === 'approve' ? (body.price === undefined ? {} : { price: String(body.price) }) : (reason ? { reason } : {}));
+      return json(d.error ? { error: d.error } : this.inboxView(d.row!), d.status);
+    }
+    if (action === 'dismiss') {
+      const r = await this.seller('POST', `/notes/${id}/dismiss`);
+      return r.status === 200 ? json({ ok: true }) : refused(r);
+    }
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) return json({ error: 'write a reply first' }, 400);
+    const notes = await this.seller('GET', '/notes');       // who wrote, and the key to seal the reply to
+    if (notes.status !== 200 || !Array.isArray(notes.body.items)) return refused(notes);
+    const note = notes.body.items.find((n: Json) => n.noteId === id) as Json | undefined;
+    if (!note) return json({ error: 'this message is no longer here: Crow deletes it after 7 days at most' }, 404);
+    const r = await this.seller('POST', '/notes', { to: note.from, toKey: note.replyKey, text, about: id });
+    if (r.status !== 200) return refused(r);
+    const sent = { at: new Date().toISOString(), text };
+    const replies = kept();
+    this.kvSet('replies', JSON.stringify({ ...replies, [id]: [...(replies[id] ?? []), sent] }));
+    return json(sent);
   }
 
   private staleDeciding(row: Json): boolean {
