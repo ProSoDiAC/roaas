@@ -273,8 +273,8 @@ def lab_call(base, method, path, body=None):
 
 
 def test_the_same_ask_gets_the_same_quote(cloud, agent):
-    """D37: Crow's seller Worker forgets its inbox at each restart (Q15) and prices each request again. The same ask
-    gets the same quote while it is valid: no new row, so it does not count against QUOTES_PER_HOUR."""
+    """D37: the same ask gets the same quote while it is valid: no new row, so it does not count against
+    QUOTES_PER_HOUR (Crow's seller Workers before 527059fc priced each open request again at every restart, Q15)."""
     wait_accepting(cloud)
     order = encode_task("dobot_cr3a", "joint_waypoints", "same-ask-001", "5a" * 16,
                         {"speed_factor": 30, "waypoints": [[5, -5, 10, 10, -10, 20]]}, issued_at_utc="2026-12-07T00:00:00Z")

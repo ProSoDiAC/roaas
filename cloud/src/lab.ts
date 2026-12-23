@@ -26,10 +26,10 @@ const LAB_DOWN = new Set(['lab agent not connected', 'lab did not answer in time
 // buyer: Crow's Worker refuses with it (sellerReason) and, for a proposal from the request inbox, sends the buyer a
 // sealed decline with these words. Only words about the order go there, never the lab's state.
 const REASON_CHARS = 200;
-// D37: Crow's seller Worker forgets its inbox journal at each restart (Q15, problem 2) and prices every request still in the
-// inbox again, about every 50 s, answered ones included. The same ask (buyer, scope, options) gets the same quote while it
-// has REUSE_MIN_LEFT_MS of its validity left: no new row, so it does not count against QUOTES_PER_HOUR, and the lab is not
-// asked again. A quote priced from a proposal (D30) is never reused: a deal uses it up.
+// D37: the same ask (buyer, scope, options) gets the same quote while it has REUSE_MIN_LEFT_MS of its validity left: no new
+// row, so it does not count against QUOTES_PER_HOUR, and the lab is not asked again. Written for Crow's seller Workers
+// before 527059fc, which priced every open request again at each restart (Q15); kept against any other re-asking. A quote
+// priced from a proposal (D30) is never reused: a deal uses it up.
 const REUSE_MIN_LEFT_MS = 60_000;
 const reasonFor = (lead: string, details: unknown[]): string =>
   `${lead}: ${details.map(String).join('; ')}`.replace(/\s+/g, ' ').slice(0, REASON_CHARS);
@@ -380,6 +380,7 @@ export class Lab extends DurableObject<Env> {
     const st = this.status();
     const busy = { 'retry-after': String(LAB_RETRY_AFTER_SEC) };
     if (!st.accepting) return json({ error: 'robot not available', reason: st.reason || 'robot not ready' }, 503, busy);
+    if (st.queue >= Number(this.env.MAX_QUEUE)) return json({ error: 'queue full' }, 503, busy);
     const askSha = await sha256Hex(JSON.stringify({ buyer, scope: body.scope, options: body.options ?? null }));
     const again = this.sql.exec(`SELECT id, answer, expires_ms FROM quotes WHERE ask_sha256 = ? AND proposal_id IS NULL
       AND answer IS NOT NULL AND expires_ms > ? ORDER BY created_ms DESC LIMIT 1`, askSha, Date.now() + REUSE_MIN_LEFT_MS).toArray()[0] as Json | undefined;
@@ -393,7 +394,6 @@ export class Lab extends DurableObject<Env> {
     }
     const n = this.sql.exec('SELECT COUNT(*) AS n FROM quotes WHERE created_ms > ?', Date.now() - 3_600_000).one().n as number;
     if (n >= Number(this.env.QUOTES_PER_HOUR)) return json({ error: 'too many quotes; try later' }, 429, { 'retry-after': '600' });
-    if (st.queue >= Number(this.env.MAX_QUEUE)) return json({ error: 'queue full' }, 503, busy);
     const v = await this.askLab({ type: 'validate', order_text: body.scope.orderText });
     const errors: unknown[] = Array.isArray(v.errors) ? v.errors : [];
     if (!v.ok && errors.some((e) => LAB_DOWN.has(String(e)))) return json({ error: 'robot not available', reason: String(errors[0]) }, 503, busy);

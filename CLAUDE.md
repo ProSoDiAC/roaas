@@ -96,11 +96,10 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
    folder's permissions (`docs/devices/modalai_starling_2/minipc.md`, point 3).
 2. **Agent, after Rafa's test, staging first:** the cloud fixes left from the 2026-12-09 bug hunt, among them a failed
    job that keeps one of the three queue slots for three days, and `roaas ops retry` on a job the agent still holds.
-3. **The user's yes:** quote reuse (branch `quote-reuse`, the same ask gets the same quote; on staging only).
-4. **Rafa's first note (D46)** shows on `roaas-seller`'s `/inbox` by itself once Crow's 24 h rule drops the old
-   entry (2026-12-20), or at once if he sends it again.
-5. **Before a run with nobody at the arm:** D27's list.
-6. **Agent:**
+3. **The user:** answer Rafa's first note (D46), on `roaas-seller`'s `/inbox` since 2026-12-20, before it expires on
+   2026-12-26.
+4. **Before a run with nobody at the arm:** D27's list.
+5. **Agent:**
    - the drone (D42, D44, D45): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:
      its SSH key on the drone; the root password stays the default, the user's choice; the `drone` extra installed and
      the suite passing on Windows, 2026-12-17). `field_survey` is live on staging, and production's job API is up.
@@ -111,8 +110,8 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
      pilot, checking the camera model on the floor tiles; then a first real purchase;
    - refine `RECORDING_OVERHEAD_S` (15 s, interim, D26) from the pilot's telemetry once the user copies it;
    - phase 7 docs.
-7. **January 2027:** notifications other than email for what needs the operator.
-8. After each push, keep the fork in step: `gh repo sync ProSoDiAC/roaas --source matteopiccadaci/roaas`.
+6. **January 2027:** notifications other than email for what needs the operator.
+7. After each push, keep the fork in step: `gh repo sync ProSoDiAC/roaas --source matteopiccadaci/roaas`.
 
 ## Working here
 

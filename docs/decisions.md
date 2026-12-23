@@ -670,10 +670,10 @@ fixes the bug, we drop it and take Crow's fix.
   good, as Crow designed it. Before, the restarts read it again by accident. D31 (agent always online) holds. With
   `b2186768` it is asked again after `Retry-After` (T-672), and the retry state now survives restarts.
 - **Storage.** One key per request addressed to us, never deleted (a few a week). Acceptable for a workaround.
-- **The job API's part (branch `quote-reuse`, staging only until the user says yes).** The same ask (buyer, scope,
+- **The job API's part (in production since 2026-12-23, the user's yes).** The same ask (buyer, scope,
   options) gets the same quote while a minute of its validity (15 min) is left: no new row, no lab check, not counted
-  against `QUOTES_PER_HOUR`. Quotes priced from a D30 proposal are never reused. It also guards against any other
-  re-asking.
+  against `QUOTES_PER_HOUR`. Quotes priced from a D30 proposal are never reused, and a full queue or a paused lab
+  still answers 503. Crow has since fixed the restarts (D46); it stays as a guard against any other re-asking.
 - **When Crow fixes Q15 (2).**
   1. The deploy stops at the anchor check (or the `inbox:` check).
   2. Pin Crow's fixed commit and drop `PATCH_INBOX_JOURNAL` from both workflows and its code in `prepare.mts`.
