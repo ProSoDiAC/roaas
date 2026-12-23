@@ -116,9 +116,10 @@ class DobotCR3A:
         cannot see the second one, and the run fails Crow's checks after the arm has run (bug hunt 2026-12-09, L1)."""
         pts = [("home", limits["home_deg"])] + [(f"waypoint {i}", w) for i, w in enumerate(wps)] \
             + [("home", limits["home_deg"])]
+        pairs = [(a, b) if b[0] != "home" else (b, a) for a, b in zip(pts, pts[1:])]      # name the waypoint, not home
         return [f"{nb} is within {MIN_STEP_DEG:g}° of {na} in every joint: move it at least {MIN_STEP_DEG:g}° in one joint "
                 f"(the arm starts and ends at home by itself, so home is not a waypoint)"
-                for (na, a), (nb, b) in zip(pts, pts[1:]) if max(abs(x - y) for x, y in zip(a, b)) < MIN_STEP_DEG]
+                for (na, a), (nb, b) in pairs if max(abs(x - y) for x, y in zip(a, b)) < MIN_STEP_DEG]
 
     def program(self, task: Task, limits: Optional[dict] = None) -> List[list]:
         home = (limits or PUBLIC_LIMITS)["home_deg"]
@@ -254,18 +255,23 @@ class DobotCR3A:
         is not covered: Windows ends the process at once."""
         import time
         episode.ABORT.set()
+        warning = "[agent] WARNING: could not confirm that the arm stopped. Press the emergency stop."
         if episode.IDLE.is_set():
-            return True
+            if episode.UNSAFE.is_set():
+                print(warning, flush=True)
+            return not episode.UNSAFE.is_set()
         print("\n[agent] Ctrl+C during a run: stopping and disabling the arm before exiting...", flush=True)
         deadline = time.time() + wait_s
         while time.time() < deadline:
             try:
                 if episode.IDLE.wait(0.2):
+                    if episode.UNSAFE.is_set():
+                        break
                     print("[agent] the arm is stopped and disabled.", flush=True)
                     return True
             except KeyboardInterrupt:
                 print("[agent] still stopping the arm: wait a moment.", flush=True)
-        print("[agent] WARNING: could not confirm that the arm stopped. Press the emergency stop.", flush=True)
+        print(warning, flush=True)
         return False
 
     def probe(self, host: str, dashboard_port: int = 29999, **_) -> RobotStatus:

@@ -157,9 +157,10 @@ be added later without changes elsewhere.
 token in the `ROAAS_LAB_TOKEN` environment variable.
 
 - **One outbound WebSocket** to `/api/lab/ws`, with a bearer token. It reconnects with backoff. Messages:
-  - cloud → lab: `validate {id, order_text}`, `job {job}`;
-  - lab → cloud: `hello`/`status {ready, reason, on_duty, busy, job_id}` (status every 10 s, from a read-only
-    `probe()`), `validate_result`, `job_event {state}`.
+  - cloud → lab: `validate {id, kind, order_text}`, `job {job, retry}`, `cancel {job_id}` (declined by the operator);
+  - lab → cloud: `hello`/`status {ready, reason, on_duty, busy, job_id, held}` (status every 10 s, from a read-only
+    `probe()`; `held`: the jobs in the agent's hands), `validate_result`, `job_event {state}`. An event that finds no
+    connection is sent first on the next one.
 - **Ready** (D16) means: the dashboard answers (TCP mode, DobotStudio Pro not holding the robot), the robot is
   in mode 4 (disabled), and there are no alarms.
 - **For each job:**
@@ -169,20 +170,24 @@ token in the `ROAAS_LAB_TOKEN` environment variable.
      (`orderSha256`), or do not suit the robot this agent drives: rehearsal terms need the simulator, production
      terms the real robot (`--live` is refused on `127.0.0.1`);
   3. check the deadline: the estimate plus 10 min must end before `deliverBy`;
+     The signing key must be one the terms accept;
   4. approval: on site, `ENABLE <code>` typed at the console. Keys typed before the prompt appeared are
      discarded;
-  5. check the deadline **again**, since the operator may answer hours later; only then start the recorder;
+  5. check the deadline **again**, since the operator may answer hours later, and that the operator has not declined the
+     job meanwhile; note the run in `started-jobs.json`; only then start the recorder;
   6. run;
   7. verify the episode;
   8. build `roaas-episode/1` and run **the deal's own checks** on it (`roaas.settlement.crow_checks`, a port of
      the kinds our templates use, compared with Crow's code in the tests). A delivery Crow would refuse is not
      uploaded: the job fails and can be retried, and the order is not used up;
-  9. `PUT /api/lab/jobs/<id>/telemetry`, then `PUT …/episode`.
+  9. `PUT /api/lab/jobs/<id>/telemetry`, then `PUT …/episode`, tried again for about 8 minutes. If they still fail,
+     the recording is kept and a retry uploads it without a new run.
 - **One robot lock and one worker:** one job at a time, and the status probe never touches the dashboard while
   a job runs.
 - **Crash or restart:** the agent's `hello` names the job in hand (`job_id`). The Durable Object turns any
   other `running` job into `failed` ("interrupted"), and on reconnect it sends again only jobs that never
-  reached the robot. An interrupted job runs again only on `roaas ops retry`.
+  reached the robot. The agent also refuses a job whose run it had started before a restart (`started-jobs.json`), in
+  case the cloud never heard of that run. An interrupted job runs again only on `roaas ops retry`.
 - **Dependencies:** `cryptography` and `websockets`.
 
 ### 3.4 Job API (Cloudflare Worker + Durable Object)
@@ -210,7 +215,7 @@ token in the `ROAAS_LAB_TOKEN` environment variable.
 - **Free plan:** SQLite Durable Objects; idle hibernating objects are not billed; request bodies up to
   100 MB; 50 subrequests per invocation (we make at most 3, to the operators).
 - **Email:** Resend, if the secrets `RESEND_API_KEY` and `NOTIFY_TO` are set (a job is funded, runs, is delivered,
-  is declined or fails; the agent disconnects while on duty); otherwise a log line.
+  is declined or fails; the agent is silent for 5 minutes while on duty); otherwise a log line.
 
 ### 3.5 Crow configuration (`crow/`)
 
@@ -377,10 +382,11 @@ stateDiagram-v2
   started --> claimed: lab agent claim
   claimed --> awaiting_approval
   awaiting_approval --> running: ENABLE
-  awaiting_approval --> declined: operator declines
+  awaiting_approval --> declined: operator declines (also from started, claimed)
   running --> packaged: verified, uploaded
   running --> failed: aborted, invalid, refused by the deal's checks, or interrupted by a crash
-  failed --> awaiting_approval: retry before the deadline
+  failed --> started: retry before the deadline
+  declined --> started: retry before the deadline
   packaged --> delivered: adapter fetched the result
   delivered --> closed: Released or Refunded
   started --> expired: deliverBy passed

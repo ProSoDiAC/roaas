@@ -29,6 +29,7 @@ export interface Env {
   PUBLIC_BASE?: string;
   RETENTION_DAYS?: string;
   RESEND_API_KEY?: string;
+  AGENT_GONE_SEC?: string;           // how long the agent may be silent, on duty, before one email (default 300)
   NOTIFY_TO: string;
   NOTIFY_FROM: string;
   LOG_NOTIFY_BODY?: string;  // local tests only: log each notification's text, links included

@@ -55,6 +55,7 @@ def make_agent(fake_robot, robot_info, signer, out, *, rehearsal=True, fp=None, 
                  fetch_terms=fetch, operator_state=operator_state or (lambda: {"on_duty": True, "paused": False}),
                  **fake_robot.ports)
     a.send = sent.append
+    a.state_retries_s = a.upload_waits_s = ()           # no waiting between tries: the tests of the tries set their own
     a.put = lambda path, data, ctype: uploads.append((path, len(data))) or {"ok": True}
     return a, sent, uploads
 
@@ -85,7 +86,7 @@ def test_rehearsal_deal_is_checked_then_uploaded(fake_robot, robot_info, signer,
     # telemetry sample is later than the answer
     assert pol.dirs_at_approval == []
     import csv, gzip
-    ep = next(tmp_path.iterdir())
+    ep = next(p for p in tmp_path.iterdir() if p.is_dir())
     with gzip.open(ep / "telemetry.csv.gz", "rt") as f:
         first_pc_s = int(next(csv.DictReader(f))["t_pc_ns"]) / 1e9
     assert first_pc_s >= pol.approved_at
@@ -128,11 +129,14 @@ def test_deadline_is_checked_again_after_approval(fake_robot, robot_info, signer
 
 
 def test_a_delivery_the_deal_would_refuse_is_not_uploaded(fake_robot, robot_info, signer, tmp_path):
-    # terms pinned to ANOTHER key's fingerprint (e.g. the lab key was replaced): the signature check would refund
-    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, fp="1" * 64)
+    terms = ct.terms_for(ct.template(CR3A, CR3A_fp(signer), rehearsal=True), ct.scope_for_order(ORDER))
+    t = terms.get("terms", terms)
+    t["acceptance"]["deterministicChecks"].append({"id": "not-ours", "type": "json_schema", "required": True,
+                                                    "schema": {"properties": {"format": {"const": "another-format/1"}}}})
+    a, sent, uploads = make_agent(fake_robot, robot_info, signer, tmp_path, terms=terms)
     a.run_job(job())
     last = states(sent)[-1]
-    assert last[0] == "failed" and "would refuse this delivery" in last[1] and "manifest-signature" in last[1], last
+    assert last[0] == "failed" and "would refuse this delivery" in last[1] and "not-ours" in last[1], last
     assert uploads == []
 
 

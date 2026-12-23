@@ -506,6 +506,12 @@ def deal_checks(terms: dict) -> List[dict]:
     return checks
 
 
+def pinned_keys(checks: List[dict]) -> set:
+    """SHA-256 (hex) of the signing keys the deal's required signature checks accept."""
+    return {str((c.get("publicKey") or {}).get("spkiSha256", "")).removeprefix("sha256:") for c in checks
+            if c.get("type") == "signature_valid" and c.get("required", True)} - {""}
+
+
 def accepts_simulator(checks: List[dict]) -> Optional[bool]:
     """What the deal requires of `manifest.recorder.simulator`: True (rehearsal terms: simulator only), False
     (production terms: the real robot only), or None when no required check pins it."""

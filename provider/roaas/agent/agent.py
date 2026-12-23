@@ -3,6 +3,7 @@
 It opens ONE outbound WebSocket to the job API's Durable Object and keeps it open:
   cloud -> lab  {"type": "validate", "id", "order_text"}   validate a quote with the lab's own rules (Python)
                 {"type": "job", "job": {...}}               a funded job to run
+                {"type": "cancel", "job_id"}                the operator declined it: do not start it
   lab -> cloud  {"type": "hello" | "status", "status": {...}} robot status (probe) every STATUS_EVERY_S
                 {"type": "validate_result", "id", "ok", "errors", "warnings", "estimate"}
                 {"type": "job_event", "job_id", "state", "detail"}
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import queue
 import re
 import threading
@@ -29,6 +31,7 @@ from typing import Callable, Optional
 from .. import USER_AGENT, __version__
 from ..core import policy as policies
 from ..core.approval import Automatic, EmailApproved, OnHold, OnSiteJobConsole, is_local_host
+from ..core import signing
 from ..core.model import Cancelled, Deal, Declined, NotReady
 from ..core.packaging import build_delivery, telemetry_file_of
 from ..core.tasks import TaskError, parse_task
@@ -39,6 +42,17 @@ STATUS_EVERY_S = 10
 DEADLINE_MARGIN_S = 600          # never start a run this close to the delivery deadline (as Crow's pilot bridge)
 CROW_OPERATORS = "https://api.crow.direct,https://api2.crow.direct"
 COMMITMENT_ID = re.compile(r"^0x[0-9a-f]{64}$")
+UPLOAD_WAITS_S = (5, 15, 30, 60, 120, 240)       # between the tries of an upload: about 8 minutes of a bad network
+PARK_S = 60                      # a job held only because the operator's state was unreadable is tried again after this
+LEDGER_DAYS = 30
+
+
+class UploadRefused(RuntimeError):
+    """The job API read the upload and refuses it: sending it again changes nothing."""
+
+
+class StateUnreadable(OnHold):
+    """On hold only because the operator's switches could not be read: tried again without waiting for the cloud."""
 
 
 class TooLate(RuntimeError):
@@ -102,13 +116,25 @@ class LabAgent:
         self.ports = {**self.adapter.default_connection(), **connection}
         self.on_duty, self.log = on_duty, log
         self.jobs: "queue.Queue[dict]" = queue.Queue()
-        self.seen: set = set()
+        # Jobs, shared by the connection thread and the worker, under _jobs_lock (bug hunt 2026-12-09, S2, S3, Q2):
+        self._jobs_lock = threading.RLock()
+        self.seen: set = set()                  # taken once: sent again without `retry`, they are not run again
+        self.held: dict = {}                    # in hand now, queued or being handled: id -> the newest message of it
+        self.cancelled: set = set()             # in hand, but declined by the operator meanwhile
+        self.parked: dict = {}                  # id -> (when to try again, job): the operator's state was unreadable
+        self._retried: dict = {}                # id -> the operator's last retry we took (`retry_at`): taken once
+        self._last: dict = {}                   # id -> the last event sent about it, said again if the cloud missed it
+        self._unsent: list = []                 # events of the time without a connection, sent on the next one
+        self.state_retries_s = (2, 5)
+        self.upload_waits_s = UPLOAD_WAITS_S
         self.busy = False
         self.current: Optional[str] = None      # the job being handled; the cloud fails a 'running' job that is not this
         self.fetch_terms = fetch_terms or crow_terms_fetcher()
         self.operator_state = operator_state or self._cloud_status
         self.policy_key = policy_key                # the administrator's public key (D28); policies need it
         self.policy_file = self.out_dir / "policy.json"
+        self.ledger_file = self.out_dir / "started-jobs.json"
+        self.ledger = self._read_ledger()           # jobs whose run this lab PC started, across restarts (L4, L5)
         if isinstance(self.approval, Automatic) and policy_key is not None and self.policy_file.exists():
             try:                                    # the last policy this lab PC accepted: no older one can replace it
                 self._accept_policy(json.loads(self.policy_file.read_text(encoding="utf-8")), "saved", save=False)
@@ -122,22 +148,73 @@ class LabAgent:
 
     # ------------------------------------------------------------------ messages
     def send(self, msg: dict) -> None:
-        ws = self._ws
-        if ws is None:
-            return
-        try:
-            with self._send_lock:
-                ws.send(json.dumps(msg))
-        except Exception as e:  # noqa: BLE001 - the receive loop reconnects
-            self.log(f"[agent] send failed: {e}")
+        """To the cloud, now. A job's event that cannot go now is kept for the next connection (L4); the rest is not
+        worth keeping (a status is sent every few seconds)."""
+        with self._send_lock:
+            if self._ws is not None:
+                try:
+                    self._ws.send(json.dumps(msg))
+                    return
+                except Exception as e:  # noqa: BLE001 - the receive loop reconnects
+                    self.log(f"[agent] send failed: {e}")
+            if msg.get("type") == "job_event":
+                self._unsent.append(msg)
+
+    def _attach(self, ws) -> None:
+        """Use a new connection: first what the cloud missed, in order, so that its state of each job is right before
+        our hello (which fails the 'running' jobs we do not have in hand)."""
+        with self._send_lock:
+            while self._unsent:
+                ws.send(json.dumps(self._unsent[0]))
+                self._unsent.pop(0)
+            self._ws = ws
 
     def event(self, job_id: str, state: str, detail: str = "") -> None:
         self.log(f"[agent] job {job_id}: {state} {detail}".rstrip())
-        self.send({"type": "job_event", "job_id": job_id, "state": state, "detail": detail})
+        msg = {"type": "job_event", "job_id": job_id, "state": state, "detail": detail}
+        self._last[job_id] = msg
+        self.send(msg)
+
+    def _end(self, job_id: str, state: str, detail: str = "") -> None:
+        """The job's last event: it is no longer in hand, so a retry may send it again."""
+        with self._jobs_lock:
+            self.held.pop(job_id, None)
+        self.event(job_id, state, detail)
+
+    def _hold(self, job: dict, detail: str, again: bool = False) -> None:
+        """The job waits and is given back: the cloud sends it again (on resume, on the operator's approval, on our next
+        connection). `again`: we also try it ourselves in PARK_S, since the cloud does not know that we waited (Q3)."""
+        with self._jobs_lock:
+            self.seen.discard(job["id"])
+            self.held.pop(job["id"], None)
+            if again:
+                self.parked[job["id"]] = (time.monotonic() + PARK_S, job)
+        self.event(job["id"], "awaiting_approval", detail)
+
+    # ------------------------------------------------------------------ the runs this lab PC started
+    def _read_ledger(self) -> dict:
+        try:
+            d = json.loads(self.ledger_file.read_text(encoding="utf-8"))
+            return {k: v for k, v in d.items() if isinstance(v, dict) and v.get("at", 0) > time.time() - LEDGER_DAYS * 86400}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, AttributeError) as e:
+            self.log(f"[agent] {self.ledger_file.name} unreadable ({e}): a job cut by the last restart may be asked again")
+            return {}
+
+    def _write_ledger(self, job_id: str, run: bool = True, episode: Optional[str] = None) -> None:
+        """On disk before anything moves: raises when it cannot be written, and then nothing starts. `run`: a run of
+        this job started, so no restart starts it again. `episode`: the folder of a good recording that still has to
+        reach the cloud."""
+        self.ledger[job_id] = {"at": int(time.time()), "run": run, "retry": self._retried.get(job_id), "episode": episode}
+        self.ledger_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.ledger_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.ledger), encoding="utf-8")
+        os.replace(tmp, self.ledger_file)
 
     def status(self) -> dict:
         st = {"robot": self.adapter.robot_id, "agent_version": __version__, "on_duty": self.on_duty, "busy": self.busy,
-              "paused": False, "job_id": self.current, "approval": getattr(self.approval, "name", str(self.approval)),
+              "paused": False, "job_id": self.current, "held": list(self.held), "approval": getattr(self.approval, "name", str(self.approval)),
               "policy_version": self.approval.version if isinstance(self.approval, Automatic) else None}
         if self.busy or not self.robot_lock.acquire(blocking=False):
             return dict(st, busy=True, ready=False, reason="running a job")
@@ -206,17 +283,26 @@ class LabAgent:
         with urllib.request.urlopen(req, timeout=20) as r:
             return json.loads(r.read())
 
-    def _hold_reason(self) -> str:
-        """Why the operator's switches stop a job now ('' when on duty and not paused). Unreadable means stop."""
-        try:
-            st = self.operator_state()
-        except Exception as e:  # noqa: BLE001
-            return f"the operator's state is unreadable ({e})"
+    def _check_switches(self, retry: bool = True) -> None:
+        """Raise OnHold when the operator is off duty or has paused the lab. Unreadable means stop too, after a few
+        tries (`retry`; none after the warning: the arm must not start long after it)."""
+        for wait in (*(self.state_retries_s if retry else ()), None):
+            try:
+                st = self.operator_state()
+                break
+            except Exception as e:  # noqa: BLE001
+                if wait is None:
+                    raise StateUnreadable(f"the operator's state is unreadable ({e})") from None
+                self.stop.wait(wait)
         if not st.get("on_duty"):
-            return "the operator is off duty"
+            raise OnHold("the operator is off duty")
         if st.get("paused"):
-            return "the operator paused the lab"
-        return ""
+            raise OnHold("the operator paused the lab")
+
+    def _on_hold(self, job: dict, e: OnHold, moved: str = "") -> None:
+        again = isinstance(e, StateUnreadable)
+        self._hold(job, f"on hold: {e}; {moved}it starts when " + (f"the state can be read (tried again in {PARK_S} s)" if again
+                                                                 else "the operator resumes"), again=again)
 
     # ------------------------------------------------------------------ HTTPS uploads
     def put(self, path: str, data: bytes, content_type: str) -> dict:
@@ -227,7 +313,22 @@ class LabAgent:
             with urllib.request.urlopen(req, timeout=120) as r:
                 return json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
-            raise RuntimeError(f"PUT {path}: {e.code} {e.read()[:300]!r}") from None
+            kind = UploadRefused if 400 <= e.code < 500 and e.code not in (408, 429) else RuntimeError
+            raise kind(f"PUT {path}: {e.code} {e.read()[:300]!r}") from None
+
+    def _upload(self, path: str, data: bytes, content_type: str) -> None:
+        """`put`, again after each of upload_waits_s: a lost connection must not cost a run (L5)."""
+        for wait in (*self.upload_waits_s, None):
+            try:
+                self.put(path, data, content_type)
+                return
+            except UploadRefused:
+                raise
+            except Exception as e:  # noqa: BLE001
+                if wait is None or self.stop.is_set():
+                    raise
+                self.log(f"[agent] upload failed ({e}); again in {wait} s")
+                self.stop.wait(wait)
 
     # ------------------------------------------------------------------ one job
     def run_job(self, job: dict) -> None:
@@ -235,67 +336,82 @@ class LabAgent:
         try:
             self._run_job(job)
         finally:
+            with self._jobs_lock:
+                self.held.pop(job["id"], None)
+                self.cancelled.discard(job["id"])
             self.current = None
 
     def _run_job(self, job: dict) -> None:
         jid = job["id"]
+        if jid in self.cancelled:
+            return self._end(jid, "declined", "declined by the operator before it started")
         self.event(jid, "claimed")
         raw = job["scope"]["orderText"].encode("utf-8")
         try:
             task, _ = parse_task(raw)
         except TaskError as e:
-            return self.event(jid, "declined", "order does not parse: " + "; ".join(e.errors))
+            return self._end(jid, "declined", "order does not parse: " + "; ".join(e.errors))
         v = self.validate(job["scope"]["orderText"], quote=False)
         if not v["ok"]:
-            return self.event(jid, "declined", "rejected by the lab's limits: " + "; ".join(v["errors"]))
+            return self._end(jid, "declined", "rejected by the lab's limits: " + "; ".join(v["errors"]))
 
         # The deal's terms, read from Crow (not from the cloud): they must name this order and suit this robot.
         try:
             terms = self.fetch_terms(job)
             checks = crow_checks.deal_checks(terms)
         except Exception as e:  # noqa: BLE001
-            return self.event(jid, "failed", f"could not read the deal's terms from Crow: {e}")
+            return self._end(jid, "failed", f"could not read the deal's terms from Crow: {e}")
         t = terms.get("terms", terms)
         if hashlib.sha256(raw).hexdigest() not in str((t.get("deliverable") or {}).get("description", "")):
-            return self.event(jid, "declined", "the deal's terms do not name this order (orderSha256)")
+            return self._end(jid, "declined", "the deal's terms do not name this order (orderSha256)")
         simulator = is_local_host(self.host)
         wants = crow_checks.accepts_simulator(checks)
         if wants is None:
-            return self.event(jid, "declined", "the deal's terms do not say whether a simulator run is accepted")
+            return self._end(jid, "declined", "the deal's terms do not say whether a simulator run is accepted")
         if wants != simulator:
-            return self.event(jid, "declined", "rehearsal terms (simulator only) but this agent drives the real robot"
-                              if wants else "production terms (real robot only) but this agent drives the simulator")
+            return self._end(jid, "declined", "rehearsal terms (simulator only) but this agent drives the real robot"
+                             if wants else "production terms (real robot only) but this agent drives the simulator")
+        # A missing or moved key folder makes a new key silently, and every delivery would then fail the deal's
+        # signature check after the run (L6).
+        pinned, ours = crow_checks.pinned_keys(checks), signing.fingerprint(self.signer.public_key())
+        if pinned and ours not in pinned:
+            return self._end(jid, "failed", f"this lab PC signs with key {ours[:16]}…, but the deal wants {sorted(pinned)[0][:16]}…: "
+                             "nothing ran. Is the key folder (--keys-dir) the right one? Then `roaas ops retry`")
+        recorded = self.ledger.get(jid, {}).get("episode")
+        if recorded and (self.out_dir / recorded).is_dir():     # the run is done and good: only its upload failed
+            self.log(f"[agent] job {jid}: already recorded in {recorded}: uploading it, no new run")
+            return self._deliver(job, raw, checks, self.out_dir / recorded)
         auto = self.approval if isinstance(self.approval, Automatic) else None
         if auto:
             b = t.get("buyer")
             buyer = b if isinstance(b, str) else (b or {}).get("address", "")       # from Crow's terms, not the cloud
             refused = auto.refuse(task, buyer)
             if refused and refused[0] == "hold":
-                self.seen.discard(jid)                    # sent again with the policy, or on resume
-                return self.event(jid, "awaiting_approval", f"on hold: {refused[1]}")
+                return self._hold(job, f"on hold: {refused[1]}")          # sent again with the policy, or on resume
             if refused:
-                return self.event(jid, *refused)
-            hold = self._hold_reason()
-            if hold:
-                self.seen.discard(jid)                    # sent again when the operator opens or resumes
-                return self.event(jid, "awaiting_approval", f"on hold: {hold}; it starts when the operator resumes")
+                return self._end(jid, *refused)
         email = self.approval if isinstance(self.approval, EmailApproved) else None
         if email:
             err = email.quote_error(task)
             if err:
-                return self.event(jid, "declined", "approval by email: " + err)
-            if not email.approved(job):
-                self.seen.discard(jid)                    # sent again, marked approved, when the operator clicks
-                return self.event(jid, "awaiting_approval", "waiting for the operator's approval by email")
-            hold = self._hold_reason()
-            if hold:
-                self.seen.discard(jid)
-                return self.event(jid, "awaiting_approval", f"on hold: {hold}; it starts when the operator resumes")
+                return self._end(jid, "declined", "approval by email: " + err)
+            with self._jobs_lock:                         # with _take: an approval that arrives now is not lost (Q2)
+                job = self.held.get(jid, job)
+                waiting = not email.approved(job)
+                if waiting:
+                    self._hold(job, "waiting for the operator's approval by email")
+            if waiting:                                   # sent again, marked approved, when the operator clicks
+                return
+        if auto or email:
+            try:
+                self._check_switches()
+            except OnHold as e:
+                return self._on_hold(job, e)
 
         upper_s = v["estimate"]["recording_upper_s"]
         left_s = job["deliver_by_ms"] / 1000 - time.time()
         if left_s < upper_s + DEADLINE_MARGIN_S:
-            return self.event(jid, "failed", f"too close to the delivery deadline ({left_s:.0f} s left)")
+            return self._end(jid, "failed", f"too close to the delivery deadline ({left_s:.0f} s left)")
         self.event(jid, "awaiting_approval")
         policy = self.approval
         if policy == "on-site-job":                 # the operator approves THIS job at the robot (ENABLE <code>)
@@ -309,9 +425,10 @@ class LabAgent:
             if left < upper_s + DEADLINE_MARGIN_S:
                 raise TooLate(f"approved with {left:.0f} s left before the delivery deadline: too late to run")
             if auto or email:
-                hold = self._hold_reason()                # checked again after the warning: a pause wins
-                if hold:
-                    raise OnHold(hold)
+                self._check_switches(retry=False)         # checked again after the warning: a pause wins
+            if jid in self.cancelled:
+                raise Declined("declined by the operator with `roaas ops decline` or from the email; nothing moved")
+            self._write_ledger(jid)                       # from here on a restart does not start this job again (L4)
             if auto:
                 auto.record_run()
             self.event(jid, "running")
@@ -324,59 +441,124 @@ class LabAgent:
             ep = self.adapter.execute(task, host=self.host, robot_info=self.robot_info, approval=approval,
                                       signer=self.signer, out_dir=self.out_dir, deal=deal, **self.ports)
         except NotReady as e:
-            return self.event(jid, "failed", f"robot not ready: {e}")
+            return self._end(jid, "failed", f"robot not ready: {e}")
         except TooLate as e:
-            return self.event(jid, "failed", f"{e}; nothing moved")
+            return self._end(jid, "failed", f"{e}; nothing moved")
         except OnHold as e:
-            self.seen.discard(jid)
-            return self.event(jid, "awaiting_approval", f"on hold: {e}; nothing moved; it starts when the operator resumes")
+            return self._on_hold(job, e, "nothing moved; ")
         except Declined as e:
-            return self.event(jid, "declined", str(e))
+            return self._end(jid, "declined", str(e))
         except Cancelled:
-            return self.event(jid, "failed", "left for later by the operator: `roaas ops retry " + jid + "` asks again")
+            return self._end(jid, "failed", "left for later by the operator: `roaas ops retry " + jid + "` asks again")
         except Exception as e:  # noqa: BLE001
-            return self.event(jid, "failed", f"run error: {e}")
+            return self._end(jid, "failed", f"run error: {e}")
         finally:
             self.busy = False
             self.robot_lock.release()
         if ep.status != "completed":
-            return self.event(jid, "failed", f"run aborted: {ep.abort_reason}")
-        results = self.adapter.verify_episode_dir(ep.path, raw)
+            return self._end(jid, "failed", f"run aborted: {ep.abort_reason}")
+        self._deliver(job, raw, checks, Path(ep.path))
+
+    def _deliver(self, job: dict, raw: bytes, checks: list, episode: Path) -> None:
+        """Check a recorded run, package it and upload it. If only the upload fails, the recording is remembered:
+        `roaas ops retry` then uploads it again without moving the robot."""
+        jid = job["id"]
+        self.ledger.get(jid, {}).pop("episode", None)     # not remembered as good until it is
+        results = self.adapter.verify_episode_dir(episode, raw)
         bad = [r.line().strip() for r in results if not r.ok]
         if bad:
-            return self.event(jid, "failed", "episode not valid: " + "; ".join(bad[:5]))
+            return self._end(jid, "failed", "episode not valid: " + "; ".join(bad[:5]))
         try:
-            doc, ciphertext = build_delivery(ep.path, telemetry_url=job["telemetry_url"],
+            doc, ciphertext = build_delivery(episode, telemetry_url=job["telemetry_url"],
                                             telemetry_file=telemetry_file_of(self.adapter))
         except Exception as e:  # noqa: BLE001
-            return self.event(jid, "failed", f"packaging failed: {e}")
+            return self._end(jid, "failed", f"packaging failed: {e}")
         # The deal's own checks, here, before anything is uploaded: a delivery Crow would refuse stays in the lab.
         verdict = crow_checks.evaluate(checks, doc)
         for r in verdict:
             self.log("[agent]" + r.line())
         refused = crow_checks.blocking(checks, verdict)
         if refused:
-            return self.event(jid, "failed", "the deal's checks would refuse this delivery, so it was not uploaded: "
-                              + "; ".join(r.line().strip() for r in refused[:5]))
+            return self._end(jid, "failed", "the deal's checks would refuse this delivery, so it was not uploaded: "
+                             + "; ".join(r.line().strip() for r in refused[:5]))
         try:
-            self.put(f"/api/lab/jobs/{jid}/telemetry", ciphertext, "application/octet-stream")
-            self.put(f"/api/lab/jobs/{jid}/episode", doc, "application/json")
+            self._write_ledger(jid, episode=episode.name)
+        except OSError as e:                              # only a later retry needs it: go on and upload
+            self.log(f"[agent] job {jid}: could not note its recording ({e})")
+        try:
+            self._upload(f"/api/lab/jobs/{jid}/telemetry", ciphertext, "application/octet-stream")
+            self._upload(f"/api/lab/jobs/{jid}/episode", doc, "application/json")
         except Exception as e:  # noqa: BLE001
-            return self.event(jid, "failed", f"upload failed: {e}")
-        self.log(f"[agent] job {jid}: delivered to the cloud ({len(doc) // 1024} KB), episode {ep.path}")
+            return self._end(jid, "failed", f"upload failed: {e}. The recording is good and kept: `roaas ops retry {jid}` "
+                             "uploads it again, without a new run")
+        self.log(f"[agent] job {jid}: delivered to the cloud ({len(doc) // 1024} KB), episode {episode}")
 
     def _worker(self) -> None:
         while not self.stop.is_set():
             try:
                 job = self.jobs.get(timeout=0.5)
             except queue.Empty:
+                self._unpark()
                 continue
             try:
-                self.run_job(job)
+                self.run_job(self.held.get(job["id"], job))     # the newest message: it may be approved by now
             except Exception as e:  # noqa: BLE001
                 self.log(f"[agent] job {job.get('id')} crashed: {e}")
-                self.event(str(job.get("id")), "failed", f"lab agent error: {e}")
+                self._end(str(job.get("id")), "failed", f"lab agent error: {e}")
             self.send({"type": "status", "status": self.status()})
+
+    def _unpark(self) -> None:
+        with self._jobs_lock:
+            due = [self.parked.pop(jid)[1] for jid, (when, _) in list(self.parked.items()) if when <= time.monotonic()]
+        for job in due:
+            self._take(job)
+
+    def _take(self, job: dict, retry: bool = False) -> None:
+        """A job from the cloud: queued once. One already in hand is never queued twice, also on a retry (S2)."""
+        jid, asked = job["id"], job.get("retry_at")
+        with self._jobs_lock:
+            if retry and asked is not None:
+                if asked == self._retried.get(jid, self.ledger.get(jid, {}).get("retry")):
+                    retry = False                           # the same request again, after a reconnect or a restart
+                self._retried[jid] = asked
+            last, interrupted = self._last.get(jid), False
+            if jid in self.held:
+                if EmailApproved.approved(job):
+                    self.held[jid] = job                    # the approval of a job already queued here (Q2)
+                if retry and jid in self.cancelled:
+                    self.cancelled.discard(jid)             # declined, then wanted again, before we got to it
+                    self.log(f"[agent] job {jid}: wanted again by the operator")
+            elif jid not in self.seen or retry:
+                noted = self.ledger.get(jid)
+                interrupted = bool(noted and noted.get("run")) and jid not in self.seen and not retry
+                if noted and retry:                         # wanted again: a restart from here on may start it
+                    try:
+                        self._write_ledger(jid, run=False, episode=noted.get("episode"))
+                    except OSError as e:
+                        self.log(f"[agent] job {jid}: could not note the retry ({e})")
+                self.seen.add(jid)
+                self.parked.pop(jid, None)
+                self.cancelled.discard(jid)
+                if not interrupted:
+                    self._last.pop(jid, None)
+                    self.held[jid] = job
+                    self.log(f"[agent] new job {jid} for commitment {job['commitment_id'][:18]}…")
+                    self.jobs.put(job)
+                    return
+        if interrupted:                                     # the run started before this process did
+            self.event(jid, "failed", "interrupted: the lab agent stopped during this job's run. Nothing is run again by "
+                       "itself; `roaas ops retry` asks for it again")
+        elif last and last["state"] != job.get("state"):    # the cloud missed what we said about it (L4)
+            self.send(last)
+
+    def _cancel(self, jid: str) -> None:
+        with self._jobs_lock:
+            self.parked.pop(jid, None)
+            if jid not in self.held:
+                return
+            self.cancelled.add(jid)
+        self.log(f"[agent] job {jid}: declined by the operator" + ("; the robot is already running it: the emergency stop, or "
+                 "Ctrl+C here, stops it" if self._last.get(jid, {}).get("state") == "running" else ": it will not start"))
 
     def _status_loop(self) -> None:
         while not self.stop.wait(STATUS_EVERY_S):
@@ -394,17 +576,26 @@ class LabAgent:
             try:
                 with connect(self.ws_url, additional_headers={"Authorization": f"Bearer {self.token}"},
                              open_timeout=10, max_size=2 ** 20) as ws:
-                    self._ws, backoff = ws, 1
+                    self._attach(ws)
+                    backoff = 1
                     self.log(f"[agent] connected to {self.ws_url}")
                     # `fresh` only on this process's first connection: a reconnect must not undo `roaas ops close`
                     self.send({"type": "hello", "status": self.status(), "fresh": not self._said_hello})
                     self._said_hello = True
-                    while not self.stop.is_set():
-                        try:
-                            raw = ws.recv(timeout=1)
-                        except TimeoutError:
-                            continue
-                        self._handle(json.loads(raw))
+                    try:
+                        while not self.stop.is_set():
+                            try:
+                                raw = ws.recv(timeout=1)
+                            except TimeoutError:
+                                continue
+                            self._handle(json.loads(raw))
+                    except KeyboardInterrupt:
+                        # The robot first: closing the connection can take 10 s when the network is down. Then a
+                        # normal close, which tells the cloud that this stop is on purpose.
+                        self.stop.set()
+                        self.adapter.halt()
+                        ws.close(1000, "stopped by the operator")
+                        raise
             except Exception as e:  # noqa: BLE001
                 if self.stop.is_set():
                     break
@@ -419,18 +610,16 @@ class LabAgent:
             text = str(m.get("order_text", ""))
             r = self.validate(text)
             self.send(dict(r, type="validate_result", id=m.get("id")))
-            self.log(f"[agent] order check (a quote or a public validation): {_order_line(text)}: "
+            what = {"quote": "a quote", "validation": "a public validation"}.get(m.get("kind"), "a quote or a public validation")
+            self.log(f"[agent] order check ({what}): {_order_line(text)}: "
                      + ("OK" if r["ok"] else "refused: " + "; ".join(r["errors"])[:200]))
         elif m.get("type") == "policy":
             if self._accept_policy(m.get("signed"), "cloud"):
                 self.send({"type": "status", "status": self.status()})
         elif m.get("type") == "job":
-            job = m["job"]
-            if job["id"] in self.seen and not m.get("retry"):
-                return
-            self.seen.add(job["id"])
-            self.log(f"[agent] new job {job['id']} for commitment {job['commitment_id'][:18]}…")
-            self.jobs.put(job)
+            self._take(m["job"], retry=bool(m.get("retry")))
+        elif m.get("type") == "cancel":
+            self._cancel(str(m.get("job_id", "")))
 
 
 def _order_line(order_text: str) -> str:

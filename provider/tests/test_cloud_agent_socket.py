@@ -43,6 +43,7 @@ def cloud(tmp_path_factory):
     env = dict(os.environ, WRANGLER_SEND_METRICS="false", CI="1")
     proc = subprocess.Popen(
         ["npx", "--no-install", "wrangler", "dev", "--port", str(port), "--ip", "127.0.0.1",
+         "--inspector-port", str(free_port()),        # the default one is shared: two of these at once would clash
          "--persist-to", str(tmp_path_factory.mktemp("wrangler-state")),
          "--var", f"LAB_TOKEN:{LAB_TOKEN}", "--var", "ADAPTER_KEY:test-adapter-key", "--var", "ADMIN_TOKEN:test-admin"],
         cwd=REPO / "cloud", stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
@@ -61,6 +62,10 @@ def cloud(tmp_path_factory):
     yield base, port
     os.killpg(proc.pid, signal.SIGTERM)
     proc.wait(10)
+
+
+# As much of an order as the job API itself asks for: the stand-in agent below says yes to it.
+ORDER = json.dumps({"order_id": "socket-001", "nonce": "0" * 32})
 
 
 def silent_socket(port):
@@ -96,10 +101,10 @@ def test_validation_reaches_the_new_agent_after_a_dead_connection(cloud):
         t0 = time.time()
         while time.time() - t0 < 10 and not json.loads(call(base, "GET", "/api/status")[1]).get("online"):
             time.sleep(0.2)
-        st, body = call(base, "POST", "/api/validate", {"orderText": "order"})
+        st, body = call(base, "POST", "/api/validate", {"orderText": ORDER})
         assert st == 200, body
         assert json.loads(body)["ok"] is True
-        assert asked == ["order"]
+        assert asked == [ORDER]
     finally:
         ws.close()
         dead.close()
@@ -110,6 +115,6 @@ def test_validation_without_an_agent_says_so(cloud):
     t0 = time.time()
     while time.time() - t0 < 10 and json.loads(call(base, "GET", "/api/status")[1]).get("online"):
         time.sleep(0.2)
-    st, body = call(base, "POST", "/api/validate", {"orderText": "order"})
+    st, body = call(base, "POST", "/api/validate", {"orderText": ORDER})
     assert st == 422, body
     assert json.loads(body)["errors"] == ["lab agent not connected"]

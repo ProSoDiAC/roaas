@@ -3,16 +3,21 @@
 // robot with the operator on duty, quotes are accepted, and each one is validated by the lab's own Python code.
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
-import { checkScope, priceFor, sha256Hex, taskTypes, type Pricing } from './order';
+import { checkScope, orderTextError, priceFor, sha256Hex, taskTypes, type Pricing } from './order';
 import * as P from './proposals';
 import * as I from './inbox';
 import { deviceFiles } from './devices';
 
-const ACTIVE = ['started', 'claimed', 'awaiting_approval', 'running', 'failed'];
+// The queue: jobs that still need the robot. A failed job needs it only if the operator asks for it again, and must not
+// keep one of the few places until its deadline, days later (bug hunt 2026-12-09, Q1).
+const ACTIVE = ['started', 'claimed', 'awaiting_approval', 'running'];
 // Sent again to an agent that (re)connects: only jobs that never reached the robot. A 'running' job the agent is not
 // handling any more was cut by a crash or restart: it becomes 'failed' and runs again only on `roaas ops retry`.
 const RESEND = ['started', 'claimed', 'awaiting_approval'];
+// Nothing the agent says changes these: the delivery is in, or the operator declined the job (`roaas ops retry` reopens it).
+const CLOSED = ['packaged', 'delivered', 'declined'];
 const INTERRUPTED = 'interrupted: the lab agent stopped during the run. Nothing is re-run by itself; `roaas ops retry` asks the operator again';
+const RETRY = 'retry requested by the operator';
 const LAB_STATES = new Set(['claimed', 'awaiting_approval', 'running', 'failed', 'declined']);
 const STATUS_MAX_AGE_MS = 30_000;
 const VALIDATE_TIMEOUT_MS = 8_000;
@@ -36,6 +41,7 @@ const reasonFor = (lead: string, details: unknown[]): string =>
 const MAX_EPISODE_BYTES = 1_000_000;
 const CHUNK = 1_000_000;                  // SQLite rows hold at most 2 MB
 const DAY_MS = 86_400_000;
+const FETCH_TIMEOUT_MS = 20_000;          // Crow, the seller Worker, Resend: a silent one must not hold up the alarm
 // Approval by email (D35): after each quote, the seller Worker's /requests is read every INBOX_POLL_MS for
 // INBOX_WATCH_MS (the seller Worker holds a request for approval right after our quote prices it).
 const INBOX_FIRST_MS = 4_000;
@@ -144,7 +150,7 @@ export class Lab extends DurableObject<Env> {
     for (const a of parts) { out.set(a, off); off += a.length; }
     return out;
   }
-  /** One alarm serves two timers: the daily file cleanup and the inbox watch (D35). It fires at the earlier one. */
+  /** One alarm serves every timer (file cleanup, inbox watch, deals to close, silent agent): it fires at the earliest. */
   private async armAlarm(at: number) {
     const cur = await this.ctx.storage.getAlarm();
     if (cur === null || at < cur) await this.ctx.storage.setAlarm(at);
@@ -154,10 +160,13 @@ export class Lab extends DurableObject<Env> {
     await this.armAlarm(Number(this.kvGet('cleanup_ms')));
   }
   async alarm() {
-    const now = Date.now();
-    const watch = Number(this.kvGet('inbox_watch_until') ?? 0);
-    if (watch) await this.readInbox().catch((e) => console.log(`inbox: ${e}`));
+    if (this.kvGet('inbox_watch_until')) await this.readInbox().catch((e) => console.log(`inbox: ${e}`));
     await this.checkSettlements().catch((e) => console.log(`settlement: ${e}`));
+    const now = Date.now();
+    this.checkAgent(now);
+    // Read only now: a quote may have set a later watch during the awaits above, and deleting that one would leave its
+    // proposal without an email (bug hunt 2026-12-09, Q4).
+    const watch = Number(this.kvGet('inbox_watch_until') ?? 0);
     if (watch && watch <= now) this.sql.exec("DELETE FROM kv WHERE k = 'inbox_watch_until'");
     // Daily: delete files older than the retention the deliveries promise (available_until).
     const cleanup = Number(this.kvGet('cleanup_ms') ?? 0);
@@ -168,10 +177,32 @@ export class Lab extends DurableObject<Env> {
       else this.sql.exec("DELETE FROM kv WHERE k = 'cleanup_ms'");
     }
     const settle = Number(this.sql.exec('SELECT MIN(settle_next_ms) AS t FROM jobs WHERE settled_ms IS NULL AND settle_next_ms IS NOT NULL').one().t ?? 0);
-    const next = [watch > now ? now + INBOX_POLL_MS : 0, Number(this.kvGet('cleanup_ms') ?? 0), settle ? Math.max(settle, now + 1000) : 0]
+    const next = [watch > now ? now + INBOX_POLL_MS : 0, Number(this.kvGet('cleanup_ms') ?? 0), settle ? Math.max(settle, now + 1000) : 0,
+                  this.kvGet('agent_watch') === '1' ? Math.max(Number(this.kvGet('status_ms') ?? 0) + this.agentGoneMs(), now + 1000) : 0]
       .filter((t) => t > 0);
     if (next.length) await this.ctx.storage.setAlarm(Math.min(...next));
   }
+  private agentGoneMs(): number { return Number(this.env.AGENT_GONE_SEC || 300) * 1000; }
+  /** One email when the agent has said nothing for AGENT_GONE_SEC while the operator is on duty (bug hunt 2026-12-09,
+   *  R2). Silence is what is measured, so a connection that died without closing counts too, and a short drop does not.
+   *  Watched from the agent's hello until it closes on purpose (Ctrl+C) or the email is sent. */
+  private checkAgent(now: number) {
+    if (this.kvGet('agent_watch') !== '1') return;
+    const silent = now - Number(this.kvGet('status_ms') ?? 0);
+    if (silent < this.agentGoneMs()) return;
+    this.sql.exec("DELETE FROM kv WHERE k = 'agent_watch'");
+    if (this.kvGet('on_duty') !== '1') return;
+    this.notify('lab agent disconnected', `The lab agent has been silent for ${Math.round(silent / 60_000)} min while the operator is on duty: `
+      + 'no quotes are accepted until it reconnects. Is the lab PC on, and is its agent window open?');
+  }
+  /** Is this job in the agent's hands now (queued there, waiting for ENABLE, running)? From its last status. */
+  private agentHolds(id: string): boolean {
+    if (!this.status().online) return false;
+    const st: Json = JSON.parse(this.kvGet('status') ?? '{}');
+    return st.job_id === id || (Array.isArray(st.held) && st.held.includes(id));
+  }
+  /** The operator declined a job: the agent drops it from its queue, or does not start it. */
+  private cancelAtLab(id: string) { this.agent()?.send(JSON.stringify({ type: 'cancel', job_id: id })); }
   /** The agent's socket. One replaced by a reconnect (acceptAgent closes it) stays listed until its peer answers the
    *  close, which a connection that died silently never does, and send() on it throws: only an open socket counts. */
   private agent(): WebSocket | undefined {
@@ -235,6 +266,7 @@ export class Lab extends DurableObject<Env> {
     const sent = fetch('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ from, to: [to], subject: `[ROaaS] ${subject}`, text }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     }).then(async (r) => {
       const answer = (await r.text().catch(() => '')).slice(0, 300);
       if (!r.ok) console.log(`notify failed: ${r.status} ${answer}`);
@@ -259,7 +291,7 @@ export class Lab extends DurableObject<Env> {
     let deliverByMs: number | undefined;
     for (const op of ops) {
       try {
-        const r = await fetch(`${op}/v1/commitments/${cid}`);
+        const r = await fetch(`${op}/v1/commitments/${cid}`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         const d: Json = r.ok ? await r.json() : {};
         if (d.escrowState !== 'Held') return { ok: false, why: `${op} reports ${d.escrowState ?? r.status}` };
         deliverByMs ??= Date.parse(d.deadlines?.deliverBy ?? '') || undefined;
@@ -268,7 +300,7 @@ export class Lab extends DurableObject<Env> {
       }
     }
     try {
-      const r = await fetch(`${ops[0]}/v1/commitments/${cid}/terms`);
+      const r = await fetch(`${ops[0]}/v1/commitments/${cid}/terms`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       const body: Json = r.ok ? await r.json() : {};
       const t: Json = body.terms ?? body;                    // commitment.schema.json: the signed terms
       const buyer = typeof t.buyer === 'string' ? t.buyer : t.buyer?.address;
@@ -283,7 +315,9 @@ export class Lab extends DurableObject<Env> {
   }
 
   private jobMessage(j: Json, origin: string): Json {
-    return { type: 'job', job: { id: j.id, commitment_id: j.commitment_id, buyer: j.buyer, scope: JSON.parse(j.scope),
+    // `retry_at` names one request of the operator: sent again after a reconnect, the agent knows it and runs it once.
+    const retryAt = j.state === 'started' && j.detail === RETRY ? Number(j.updated_ms) : null;
+    return { type: 'job', ...(retryAt ? { retry: true } : {}), job: { retry_at: retryAt, id: j.id, commitment_id: j.commitment_id, buyer: j.buyer, scope: JSON.parse(j.scope),
              state: j.state, deliver_by_ms: j.deliver_by_ms, telemetry_url: `${this.env.PUBLIC_BASE || origin}/t/${j.id}.enc`,
              // D35: the operator's approval (email link, the seller's /inbox page or roaas ops); only an agent in
              // `--approval email` mode reads it.
@@ -299,7 +333,9 @@ export class Lab extends DurableObject<Env> {
     if (!ws || !this.releasing()) return;
     const rows = this.sql.exec(`SELECT * FROM jobs WHERE state IN (${RESEND.map(() => '?').join(',')}) AND deliver_by_ms > ?
       ORDER BY created_ms`, ...RESEND, Date.now()).toArray();
-    for (const j of rows) ws.send(JSON.stringify(this.jobMessage(j as Json, origin)));
+    // An agent before 2026-12-23 (no `held` in its status) would run a retry twice if it got it twice.
+    const knows = Array.isArray(JSON.parse(this.kvGet('status') ?? '{}').held);
+    for (const j of rows) ws.send(JSON.stringify({ ...this.jobMessage(j as Json, origin), ...(knows ? {} : { retry: undefined }) }));
   }
 
   // ------------------------------------------------------------------ HTTP, routed by the Worker
@@ -361,13 +397,15 @@ export class Lab extends DurableObject<Env> {
     const body = (await req.json().catch(() => ({}))) as Json;
     const orderText = typeof body.orderText === 'string' ? body.orderText : null;
     if (!orderText || orderText.length > 16384) return json({ ok: false, errors: ['send {"orderText": "<the order>"}'] }, 400);
+    const wrong = orderTextError(orderText);
+    if (wrong) return json({ ok: false, errors: [wrong] }, 422);
     // Public route: at most VALIDATE_PER_MINUTE asks reach the lab per minute.
     const minute = String(Math.floor(Date.now() / 60_000));
     const [m, n] = (this.kvGet('validate_rate') ?? '0:0').split(':');
     const count = m === minute ? Number(n) + 1 : 1;
     this.kvSet('validate_rate', `${minute}:${count}`);
     if (count > VALIDATE_PER_MINUTE) return json({ ok: false, errors: ['too many validations; try in a minute'] }, 429, { 'retry-after': '60' });
-    const v = await this.askLab({ type: 'validate', order_text: orderText });
+    const v = await this.askLab({ type: 'validate', kind: 'validation', order_text: orderText });
     return json(v, v.ok ? 200 : 422);
   }
 
@@ -394,7 +432,7 @@ export class Lab extends DurableObject<Env> {
     }
     const n = this.sql.exec('SELECT COUNT(*) AS n FROM quotes WHERE created_ms > ?', Date.now() - 3_600_000).one().n as number;
     if (n >= Number(this.env.QUOTES_PER_HOUR)) return json({ error: 'too many quotes; try later' }, 429, { 'retry-after': '600' });
-    const v = await this.askLab({ type: 'validate', order_text: body.scope.orderText });
+    const v = await this.askLab({ type: 'validate', kind: 'quote', order_text: body.scope.orderText });
     const errors: unknown[] = Array.isArray(v.errors) ? v.errors : [];
     if (!v.ok && errors.some((e) => LAB_DOWN.has(String(e)))) return json({ error: 'robot not available', reason: String(errors[0]) }, 503, busy);
     if (!v.ok) return json({ error: 'order refused', errors, reason: reasonFor("The lab's limits refuse this order", errors) }, 422);
@@ -441,7 +479,7 @@ export class Lab extends DurableObject<Env> {
     for (const j of rows) {
       let d: Json = {};
       try {
-        const r = await fetch(`${op}/v1/commitments/${j.commitment_id}`, { headers: { 'user-agent': 'roaas-job-api/1' } });
+        const r = await fetch(`${op}/v1/commitments/${j.commitment_id}`, { headers: { 'user-agent': 'roaas-job-api/1' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         if (r.ok) d = await r.json();
       } catch { /* next time */ }
       const st = typeof d.escrowState === 'string' ? d.escrowState : '';
@@ -491,7 +529,7 @@ export class Lab extends DurableObject<Env> {
       const r = await fetch(`${this.env.SELLER_URL!.replace(/\/+$/, '')}${path}`, {
         method, headers: { authorization: `Bearer ${this.env.INBOX_APPROVER}`, 'content-type': 'application/json',
                            'user-agent': 'roaas-job-api/1' },
-        body: body === undefined ? undefined : JSON.stringify(body) });
+        body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
     } catch (e) {
       return { status: 0, body: { detail: String(e) } };
@@ -648,6 +686,7 @@ export class Lab extends DurableObject<Env> {
     if (decision === 'decline') {
       if (j.approved_by || !['started', 'claimed', 'awaiting_approval'].includes(j.state)) return P.page('Not declined', `<p>The job is ${j.state}${j.approved_by ? ', already approved' : ''}.</p>`, 409);
       this.setState(j.id, 'declined', 'declined by the operator by email');
+      this.cancelAtLab(j.id);
       return P.page('Declined', `<p>Nothing runs. The buyer can reclaim the payment after ${new Date(Number(j.deliver_by_ms)).toISOString()}.</p>`);
     }
     return P.page('No decision', '<p>Use the buttons on the page.</p>', 400);
@@ -792,8 +831,14 @@ export class Lab extends DurableObject<Env> {
 
   private async putEpisode(id: string, req: Request, origin: string): Promise<Response> {
     const j = this.job(id);
-    if (!j || j.state !== 'running') return json({ error: 'no running job with this id' }, 409);
     const text = await req.text();
+    if (j && ['packaged', 'delivered'].includes(j.state)) {  // the lab never saw our answer and sends it again
+      const kept = this.getFile(`e/${id}.json`);
+      if (kept && new TextDecoder().decode(kept) === text) return json({ ok: true, already: true });
+    }
+    // Not only 'running': that event can be lost while the agent reconnects (bug hunt 2026-12-09, L4), and a retry of a
+    // failed upload sends the recording without a new run. The checks below tie it to this deal and this telemetry.
+    if (!j || !['running', 'claimed', 'awaiting_approval'].includes(j.state)) return json({ error: 'no running job with this id' }, 409);
     if (text.length > MAX_EPISODE_BYTES) return json({ error: `episode over ${MAX_EPISODE_BYTES} bytes` }, 413);
     let doc: Json;
     try { doc = JSON.parse(text); } catch { return json({ error: 'episode is not JSON' }, 400); }
@@ -851,9 +896,12 @@ export class Lab extends DurableObject<Env> {
     if (!j) return json({ error: 'unknown job' }, 404);
     if (!['failed', 'declined', 'awaiting_approval', 'claimed', 'started'].includes(j.state)) return json({ error: `job is ${j.state}` }, 409);
     if (Number(j.deliver_by_ms) < Date.now() + 600_000) return json({ error: 'too close to the delivery deadline' }, 409);
-    this.setState(id, 'started', 'retry requested by the operator');
+    if (RESEND.includes(j.state) && this.agentHolds(id)) {   // it would run twice (bug hunt 2026-12-09, S2)
+      return json({ error: `the lab agent already has this job (${j.state}): approve it or decline it; retry is for a job that failed or was declined` }, 409);
+    }
+    this.setState(id, 'started', RETRY);
     const ws = this.agent();
-    ws?.send(JSON.stringify({ ...this.jobMessage(this.job(id)!, this.kvGet('origin') ?? origin), retry: true }));
+    ws?.send(JSON.stringify(this.jobMessage(this.job(id)!, this.kvGet('origin') ?? origin)));
     return json({ ok: true, pushed: ws !== undefined });
   }
 
@@ -861,9 +909,13 @@ export class Lab extends DurableObject<Env> {
     const j = this.job(id);
     if (!j) return json({ error: 'unknown job' }, 404);
     if (['packaged', 'delivered'].includes(j.state)) return json({ error: `job is ${j.state}` }, 409);
+    if (j.state === 'running' && this.agentHolds(id)) {
+      return json({ error: 'the robot is running this job, and a decline does not stop it: use the emergency stop, or Ctrl+C in the agent window' }, 409);
+    }
     const body = (await req.json().catch(() => ({}))) as Json;
     const why = String(body.reason ?? 'declined by the operator').slice(0, 300);
     this.setState(id, 'declined', why);
+    this.cancelAtLab(id);
     this.notify(`job ${id} declined`, `${why}\nNothing will be delivered: the buyer can reclaim the payment after deliverBy (${new Date(Number(j.deliver_by_ms)).toISOString()}).`);
     return json({ ok: true });
   }
@@ -898,17 +950,22 @@ export class Lab extends DurableObject<Env> {
           this.notify(`job ${r.id} interrupted`, INTERRUPTED);
         }
         this.pushPending(this.kvGet('origin') ?? '');
+        this.kvSet('agent_watch', '1');
+        await this.armAlarm(Date.now() + this.agentGoneMs());
       }
     } else if (m.type === 'validate_result' && typeof m.id === 'string') {
       this.pending.get(m.id)?.(m);
       this.pending.delete(m.id);
     } else if (m.type === 'job_event' && typeof m.job_id === 'string' && LAB_STATES.has(m.state)) {
       const j = this.job(m.job_id);
-      if (!j || j.state === 'packaged' || j.state === 'delivered') return;
+      if (!j || CLOSED.includes(j.state)) return;
       this.setState(m.job_id, m.state, String(m.detail ?? '').slice(0, 500));
       if (m.state === 'failed' || m.state === 'declined') this.notify(`job ${m.job_id} ${m.state}`, String(m.detail ?? ''));
       if (m.state === 'awaiting_approval' && String(m.detail ?? '').startsWith('waiting for the operator\'s approval by email')
-          && !j.approved_by && !j.approve_token_hash) {
+          && j.approved_by) {                               // approved while the agent was giving it back (Q2)
+        if (this.releasing()) ws.send(JSON.stringify(this.jobMessage(this.job(m.job_id)!, this.kvGet('origin') ?? '')));
+      } else if (m.state === 'awaiting_approval' && String(m.detail ?? '').startsWith('waiting for the operator\'s approval by email')
+          && !j.approve_token_hash) {
         const link = `${this.env.PUBLIC_BASE || this.kvGet('origin') || ''}/j/${await this.newJobToken(m.job_id)}`;
         this.notify(`job ${m.job_id}: approve it`, I.fundedEmail(this.job(m.job_id)!, 'Price: see the funded email', 'email', null, link));
       }
@@ -917,9 +974,9 @@ export class Lab extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number) {
-    ws.close(code, 'closing');
-    if (this.kvGet('on_duty') === '1' && this.ctx.getWebSockets('agent').length === 0 && code !== 4000) {
-      this.notify('lab agent disconnected', `The lab agent disconnected (code ${code}) while the operator is on duty: no quotes are accepted until it reconnects.`);
-    }
+    // 1005, 1006 and 1015 say how a connection ended and may not be sent: close() throws on them.
+    try { ws.close([1005, 1006, 1015].includes(code) ? 1000 : code, 'closing'); } catch { /* already closed */ }
+    const another = this.ctx.getWebSockets('agent').some((o) => o !== ws && o.readyState === WebSocket.READY_STATE_OPEN);
+    if (code === 1000 && !another) this.sql.exec("DELETE FROM kv WHERE k = 'agent_watch'");   // stopped on purpose: no email
   }
 }

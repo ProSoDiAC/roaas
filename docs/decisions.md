@@ -1004,4 +1004,45 @@ seller): "sì, effettua l'aggiornamento ed eventualmente aggiorna pure lo starli
   reads the note again while it lasts (7 days): it appears on `/inbox` by itself, or at once if Rafa sends it again.
 - **Not yet:** the job API emails proposals (D35) but not notes; the operator looks at `/inbox`.
 
+**D47. The rest of the 2026-12-09 bug hunt (2026-12-23): what the agent and the job API do when something goes wrong
+around a job.**
+
+- **Safety.**
+  - S2: a job is in the agent's hands once. The agent's status lists them (`held`), and the job API refuses
+    `roaas ops retry` for one of them. A retry carries the time of the operator's request (`retry_at`), so the same
+    request sent twice, after a reconnect or a restart, runs once.
+  - S3: a decline is final until the operator retries the job. The job API ignores the agent's later events and sends
+    `cancel`; the agent drops the job from its queue, and reads the decline again after the approval or the warning,
+    before anything moves. A job the robot is running cannot be declined: the emergency stop or Ctrl+C stops it.
+  - S4: if the dashboard connection dies in mid-run, the CR3A adapter sends `Stop()` and `DisableRobot()` on fresh
+    ones (4 tries). If none answers, the run fails with "PRESS THE EMERGENCY STOP", and Ctrl+C no longer says that the
+    arm is stopped. With the old code the fake arm kept moving.
+  - Ctrl+C stops the robot first and closes the connection afterwards: closing can take 10 s without a network.
+- **Runs no longer lost.**
+  - L4: the agent keeps the job events it could not send and sends them first on the next connection. It writes each
+    run to `started-jobs.json` **before** anything moves; if it cannot, nothing starts. After a restart in mid-run the
+    job is "interrupted" even if the cloud never heard "running". The job API accepts a delivery without that event.
+  - L5: an upload is tried again for about 8 minutes, except when the job API refuses it (4xx). If it still fails, the
+    good recording is kept, and `roaas ops retry` uploads it without moving the robot.
+  - L6: the signing key is compared with the deal's before the approval, not after the run.
+- **No more silences.**
+  - Q1: a failed job no longer takes one of the 3 places in the queue until its deadline.
+  - Q2: an approval that arrives while the agent has the job, or is giving it back, is no longer lost.
+  - Q3: one failed reading of the operator's switches is tried again, and then the job starts by itself a minute after
+    they can be read. Unreadable still means: do not move.
+  - Q4: a quote during the inbox reading that closes the previous watch no longer loses its proposal's email. Every
+    outbound request has a 20 s limit.
+  - Q6: `/api/validate` applies the quote's own rules on the order's length and nonce.
+  - R2: one email when the agent has been silent for 5 minutes on duty; none on Ctrl+C. The old one never went out.
+  - R6: the agent's window says whether an order check is for a quote or for a public validation.
+- **Old agent, new job API:** they work together, so the job API can go first. A retry sent again after a reconnect
+  goes without `retry` to an agent that does not report `held`, as before.
+- **Left open.** S1, only for closing the window: Windows ends the process at once, to be tried on the mini PC. Q5 (a
+  delivery window shorter than 3 days): Crow's repeated requests (D46) should now get their answer after the
+  operator's yes; not verified. R4: no allowed order reaches the size limit. R5: needs the real arm.
+- **Verified** on the fake arm and drone and the local Worker, with Crow's checks: 34 new tests, of which 32
+  fail on the old code (13 only because the function they drive was not there); the other two hold what was already
+  right. Q4 with a one-off run on shortened timers: email lost with the old code, sent with the new one. Crow simulator
+  deals Released for the CR3A and the fake drone.
+
 Open questions for Crow are tracked in `questions-for-crow.md`.

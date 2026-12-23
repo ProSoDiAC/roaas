@@ -89,8 +89,8 @@ starts.
 | `roaas ops queue --cloud <cloud>` | The last 50 jobs, with their states and deadlines |
 | `roaas ops close` / `roaas ops open` (with `--cloud <cloud>`) | Off duty or on duty: no new quotes while off duty; funded jobs stay queued |
 | `roaas ops pause` / `roaas ops resume` (with `--cloud <cloud>`) | A temporary stop for new quotes, for example during maintenance |
-| `roaas ops retry <job> --cloud <cloud>` | Sends a waiting, failed or declined job to the agent again (refused in the last 10 min before its deadline) |
-| `roaas ops decline <job> --cloud <cloud> --reason "…"` | Refuses a job without being at the robot |
+| `roaas ops retry <job> --cloud <cloud>` | Sends a failed or declined job to the agent again (refused in the last 10 min before its deadline, and while the agent already has the job). If only the upload had failed, the recording is uploaded again and the robot does not move |
+| `roaas ops decline <job> --cloud <cloud> --reason "…"` | Refuses a job without being at the robot: the agent drops it if it has not started. Refused while the robot is running it |
 | `roaas ops proposals --cloud <cloud>` | The last 50 price proposals, with their states |
 | `roaas ops test-email --cloud <cloud>` | Sends one email now and prints Resend's answer: the quickest check of `RESEND_API_KEY` and `NOTIFY_TO` |
 | `roaas ops accept <proposal>` / `roaas ops refuse <proposal>` (with `--cloud <cloud>`) | Decides a price proposal, like the buttons behind the email's link |
@@ -106,7 +106,16 @@ Run `roaas ops close`, then Ctrl+C in window 1. With the agent stopped, Crow quo
 - **"The deal's checks would refuse this delivery".** The agent ran the deal's own checks on the delivery and at
   least one failed, so it kept the delivery in the lab. The reason names the check. Fix the cause and retry.
 - **"Interrupted: the lab agent stopped during the run".** The agent crashed or was closed during a run. The
-  job is never run again by itself: check the robot, then `roaas ops retry <job>` if there is time left.
+  job is never run again by itself: check the robot, then `roaas ops retry <job>` if there is time left. The agent
+  notes each run in `started-jobs.json`, in its episodes folder: do not delete it.
+- **"Upload failed … The recording is good and kept".** The run is done; the network was down for more than the
+  agent's tries (about 8 minutes). When it is back, `roaas ops retry <job>` uploads the recording without a new run.
+- **"This lab PC signs with key …, but the deal wants …".** The key folder is missing or is not the right one, and
+  nothing ran. Start the agent with the right `--keys-dir`, then `roaas ops retry <job>`.
+- **"THE ARM MAY STILL BE MOVING OR ENABLED".** The agent lost the arm during a run and could not confirm, on new
+  connections either, that it is stopped and disabled. Press the emergency stop, then check the arm in DobotStudio Pro.
+- **The email "lab agent disconnected".** The agent has been silent for 5 minutes while you were on duty: the PC is
+  off or without network, or the window was closed. One email per disconnection; none after a Ctrl+C.
 - **The robot needs maintenance.** Run `roaas ops pause`. For jobs already funded, use `roaas ops decline` or
   let them wait if you will be back before their deadline.
 - **A delivery deadline passes without a delivery.** Crow refunds the buyer the price and the fee
@@ -151,9 +160,9 @@ The agent prints the policy it applies, for example `policy v1 for dobot_cr3a: 1
   it cannot confirm that within 20 s, it says so: press the emergency stop. **Closing the window does not do this**:
   Windows ends the process at once, and the arm finishes its motion enabled. Never close the agent window while the
   arm moves. (Before 2026-12-09, Ctrl+C behaved like closing the window.)
-- **`roaas ops retry` and `roaas ops decline` are not for a job the agent already holds** (queued, in its warning
-  or running): retry can run it twice, and the agent's next event undoes a decline. Use `roaas ops pause` to stop a
-  job before it moves, and the emergency stop once it moves. To be fixed (bug hunt 2026-12-09, S2, S3).
+- **To stop one job before it moves: `roaas ops decline <job>`**, also during its warning (`roaas ops pause` stops
+  them all). Once the arm moves, only the emergency stop or Ctrl+C in the agent window does. An agent older than
+  2026-12-23 (D47) does not hear a decline: use the pause.
 - **No camera yet (D27):** the safety office's approval is reported by the user (2026-12-03); the camera comes
   later. Until then the pause switch is the only protection while someone is in the cell.
 

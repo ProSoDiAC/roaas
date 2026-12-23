@@ -63,6 +63,7 @@ def preflight(db: Dashboard) -> None:
 ABORT = threading.Event()
 IDLE = threading.Event()
 IDLE.set()
+UNSAFE = threading.Event()              # the last run could not confirm that the arm is stopped and disabled
 
 
 class Aborted(RuntimeError):
@@ -74,8 +75,43 @@ def _check_abort() -> None:
         raise Aborted("stopped by the operator (Ctrl+C in the agent window)")
 
 
-def _move(db: Dashboard, rec: Recorder, program, speed: int, timeout: float, commands: List[str]) -> None:
-    """The kit's run_program after the approval step. Always leaves the robot disabled."""
+def _make_safe(db: Dashboard, reconnect, tries: int = 4) -> None:
+    """Stop and disable the arm: on the run's own connection, then, if that one is dead, on fresh ones (bug hunt
+    2026-12-09, S4). Raises when no connection confirmed both."""
+    UNSAFE.set()
+    why = ""
+    for n in range(tries):
+        fresh = None
+        try:
+            if n:
+                time.sleep(0.5)
+                fresh = reconnect()
+                fresh.cmd("RequestControl()", ok_codes=None)
+            answered = 0
+            for c in ("Stop()", "DisableRobot()"):
+                try:
+                    (fresh or db).cmd(c, ok_codes=None)
+                    answered += 1
+                except OSError:                 # this connection is dead: at once to a new one
+                    raise
+                except Exception as e:  # noqa: BLE001 - an unreadable answer: DisableRobot() is sent anyway
+                    why = str(e) or type(e).__name__
+            if answered == 2:
+                UNSAFE.clear()
+                return
+        except Exception as e:  # noqa: BLE001
+            why = str(e) or type(e).__name__
+        finally:
+            if fresh is not None:
+                fresh.s.close()
+    print("\n  !!!! THE ARM MAY STILL BE MOVING OR ENABLED: press the EMERGENCY STOP !!!!\n", flush=True)
+    raise RuntimeError(f"could not confirm that the arm is stopped and disabled ({why}): PRESS THE EMERGENCY STOP, then "
+                       "check the arm in DobotStudio Pro")
+
+
+def _move(db: Dashboard, rec: Recorder, program, speed: int, timeout: float, commands: List[str], reconnect) -> None:
+    """The kit's run_program after the approval step. Always leaves the robot disabled, or raises saying it may not
+    be. `reconnect`: opens a new dashboard connection."""
     enabled = False
     IDLE.clear()
     try:
@@ -116,11 +152,7 @@ def _move(db: Dashboard, rec: Recorder, program, speed: int, timeout: float, com
     finally:
         try:
             if enabled:
-                for c in ("Stop()", "DisableRobot()"):
-                    try:
-                        db.cmd(c, ok_codes=None)
-                    except Exception:  # noqa: BLE001
-                        pass
+                _make_safe(db, reconnect)
         finally:
             IDLE.set()
 
@@ -151,7 +183,7 @@ def record(task: Task, *, program: List[list], speed: int, plan_text: str, host:
         started = time.time()
         print(f"[2] Program to the dashboard {host}:{dashboard_port}")
         try:
-            _move(db, rec, program, speed, timeout_s, commands)
+            _move(db, rec, program, speed, timeout_s, commands, lambda: Dashboard(host, dashboard_port))
         except Exception as e:  # noqa: BLE001
             print(f"[!] Aborted: {e}")
             status, abort_reason = "aborted", str(e)

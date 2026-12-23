@@ -25,6 +25,16 @@ export function taskTypes(pricing: Pricing): string[] {
   return Object.keys(pricing).filter((k) => pricing[k] !== null && typeof pricing[k] === 'object' && !Array.isArray(pricing[k]));
 }
 
+/** What a quote asks of an order's text and nonce and the lab's own rules do not: said at /api/validate too, so that a
+ *  buyer does not learn it from a refused quote. Text that is not JSON is left to the lab, which says where it breaks. */
+export function orderTextError(orderText: string): string | undefined {
+  if (!SCOPE_PATTERNS.orderText.test(orderText)) return 'the order must be one JSON object of 22 to 3002 characters, starting with "{": write it without extra spaces';
+  let order: any;
+  try { order = JSON.parse(orderText); } catch { return undefined; }
+  if (typeof order?.nonce === 'string' && !SCOPE_PATTERNS.nonce.test(order.nonce)) return 'nonce: exactly 32 lowercase hexadecimal characters';
+  return undefined;
+}
+
 /** Returns the parsed order, or a reason why the four scope fields do not name one consistent order. */
 export async function checkScope(scope: unknown, robotId: string, tasks: string[]): Promise<{ order?: any; error?: string }> {
   if (!scope || typeof scope !== 'object') return { error: 'scope must be an object' };

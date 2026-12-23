@@ -91,13 +91,12 @@ questions for Crow and their answers in `docs/questions-for-crow.md`.
 
 ## Next steps and who does them
 
-1. **The user, for the drone's production (D45):** `RESEND_API_KEY` and `NOTIFY_TO` on `roaas-starling` in the
-   Cloudflare dashboard; the lab token on the mini PC (`save-lab-token.ps1 -Robot modalai_starling_2`); the key
-   folder's permissions (`docs/devices/modalai_starling_2/minipc.md`, point 3).
-2. **Agent, after Rafa's test, staging first:** the cloud fixes left from the 2026-12-09 bug hunt, among them a failed
-   job that keeps one of the three queue slots for three days, and `roaas ops retry` on a job the agent still holds.
-3. **The user:** answer Rafa's first note (D46), on `roaas-seller`'s `/inbox` since 2026-12-20, before it expires on
-   2026-12-26.
+1. **The user, for the drone's production (D45):** the emails work since 2026-12-23; left: the lab token
+   on the mini PC (`save-lab-token.ps1 -Robot modalai_starling_2`); the key folder's permissions (`docs/devices/modalai_starling_2/minipc.md`, point 3).
+2. **The user, on the mini PC in January 2027 (D47):** `git pull`, then restart the agent: until then it has none of the
+   lab side of the 2026-12-09 bug hunt's fixes. With no job in hand, pull the network cable for a moment and see it
+   reconnect. The stop on a fresh connection (S4) has only been tried on the fake arm.
+3. **January 2027:** a buyer test with the drone, with the pilot; Rafa was answered on 2026-12-23 (first note, D46).
 4. **Before a run with nobody at the arm:** D27's list.
 5. **Agent:**
    - the drone (D42, D44, D45): its lab PC is the CR3A's mini PC, as a second agent (`docs/devices/modalai_starling_2/minipc.md`:

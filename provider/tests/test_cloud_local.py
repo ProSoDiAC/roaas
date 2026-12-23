@@ -125,6 +125,7 @@ def cloud(tmp_path_factory, seller):
     env = dict(os.environ, WRANGLER_SEND_METRICS="false", CI="1")
     proc = subprocess.Popen(
         ["npx", "--no-install", "wrangler", "dev", "--port", str(port), "--ip", "127.0.0.1",
+         "--inspector-port", str(free_port()),        # the default one is shared: two of these at once would clash
          "--persist-to", str(tmp_path_factory.mktemp("wrangler-state")),
          "--var", f"ADAPTER_KEY:{ADAPTER_KEY}", "--var", f"LAB_TOKEN:{LAB_TOKEN}", "--var", f"ADMIN_TOKEN:{ADMIN_TOKEN}", "--var", "SKIP_HELD_CHECK:1",
          "--var", "LOG_NOTIFY_BODY:1",                     # the proposal emails' links, read back from the log
