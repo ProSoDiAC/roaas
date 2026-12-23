@@ -216,6 +216,7 @@ export class Lab extends DurableObject<Env> {
       else {
         const m = I.notesEmail(fresh, this.env.ROBOT_ID, this.env.PUBLIC_BASE || this.kvGet('origin'), this.env.TIMEZONE || 'Europe/Rome');
         const out = await this.notify(m.subject, m.text);
+        console.log(`notes: ${fresh.length} new, email ${out.sent ? 'sent' : 'not sent'}`);
         if (out.sent || !this.env.RESEND_API_KEY || !this.env.NOTIFY_TO) for (const n of fresh) seen.add(n.noteId);
         // Without an answer from Resend the email may have gone out: it counts, so repeats stay within the limit too.
         if (out.sent || out.status === undefined) this.kvSet('note_emails', `${today}:${sent + 1}`);
